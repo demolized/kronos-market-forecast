@@ -1,0 +1,64 @@
+# Roughness-aware fine-tune of Kronos-small on BTCUSDT 1h (~3y).
+# EDIT THE ABSOLUTE PATHS below for your machine (same convention as the
+# upstream finetune_csv template), then see README_GPU.md for commands.
+
+data:
+  data_path: "/ABSOLUTE/PATH/TO/Kronos-small/roughness_lab/data/BTCUSDT_1h.csv"
+  lookback_window: 512
+  predict_window: 64
+  max_context: 512
+  clip: 5.0
+  train_ratio: 0.85
+  val_ratio: 0.15
+  test_ratio: 0.0
+
+training:
+  tokenizer_epochs: 8
+  basemodel_epochs: 15
+  batch_size: 64
+  log_interval: 50
+  num_workers: 4
+  seed: 42
+  tokenizer_learning_rate: 0.0001
+  predictor_learning_rate: 0.00002
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_weight_decay: 0.1
+  accumulation_steps: 1
+
+model_paths:
+  # Hugging Face hub names work directly; local dirs work too.
+  pretrained_tokenizer: "NeoQuasar/Kronos-Tokenizer-base"
+  pretrained_predictor: "NeoQuasar/Kronos-small"
+  exp_name: "btc_1h_rough"
+  base_path: "/ABSOLUTE/PATH/TO/Kronos-small/roughness_lab/gpu_finetune/finetuned/"
+  base_save_path: ""
+  finetuned_tokenizer: ""
+  tokenizer_save_name: "tokenizer"
+  basemodel_save_name: "basemodel"
+
+experiment:
+  name: "kronos_rough_btc"
+  description: "Kronos-small on BTC 1h with surface-roughness checkpoint selection"
+  use_comet: false
+  train_tokenizer: true
+  train_basemodel: true
+  skip_existing: false
+
+device:
+  use_cuda: true
+  device_id: 0
+
+# Texture evaluation during training (read by train_rough.py only).
+# Set eval_T / eval_top_p to the best configuration found by
+# roughness_lab/calibrate.py (see roughness_lab/results/report.md).
+roughness:
+  save_every_epoch: true
+  eval_every: 1
+  eval_windows: 6
+  eval_paths: 6
+  eval_horizon: 64
+  eval_T: 1.0
+  eval_top_p: 0.9
+  cutoff: 8
+  wa_cutoff: 16

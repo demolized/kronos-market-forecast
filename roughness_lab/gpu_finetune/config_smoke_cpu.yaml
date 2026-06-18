@@ -1,0 +1,60 @@
+# Tiny CPU smoke test: proves the whole pipeline executes end-to-end.
+# Runs in minutes on a laptop; numbers are meaningless, plumbing is real.
+
+data:
+  data_path: "C:/Users/ademo/Downloads/Kronos-small/roughness_lab/data/BTC_smoke.csv"
+  lookback_window: 256
+  predict_window: 32
+  max_context: 256
+  clip: 5.0
+  # val slice must exceed lookback+predict+1 bars for the upstream dataset
+  train_ratio: 0.8
+  val_ratio: 0.2
+  test_ratio: 0.0
+
+training:
+  tokenizer_epochs: 1
+  basemodel_epochs: 2
+  batch_size: 6
+  log_interval: 25
+  num_workers: 0
+  seed: 42
+  tokenizer_learning_rate: 0.0001
+  predictor_learning_rate: 0.00002
+  adam_beta1: 0.9
+  adam_beta2: 0.95
+  adam_weight_decay: 0.1
+  accumulation_steps: 1
+
+model_paths:
+  pretrained_tokenizer: "NeoQuasar/Kronos-Tokenizer-base"
+  pretrained_predictor: "NeoQuasar/Kronos-small"
+  exp_name: "smoke_cpu"
+  base_path: "C:/Users/ademo/Downloads/Kronos-small/roughness_lab/gpu_finetune/finetuned/"
+  base_save_path: ""
+  finetuned_tokenizer: ""
+  tokenizer_save_name: "tokenizer"
+  basemodel_save_name: "basemodel"
+
+experiment:
+  name: "kronos_rough_smoke"
+  description: "CPU smoke test of the roughness-aware pipeline"
+  use_comet: false
+  train_tokenizer: true
+  train_basemodel: true
+  skip_existing: false
+
+device:
+  use_cuda: false
+  device_id: 0
+
+roughness:
+  save_every_epoch: true
+  eval_every: 1
+  eval_windows: 2
+  eval_paths: 2
+  eval_horizon: 32
+  eval_T: 1.0
+  eval_top_p: 0.9
+  cutoff: 8
+  wa_cutoff: 16
