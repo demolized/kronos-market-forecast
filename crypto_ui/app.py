@@ -46,8 +46,10 @@ YAHOO_CLASS = {
     "EQUITY": "Equity", "ETF": "ETF", "INDEX": "Index", "CURRENCY": "Forex",
     "FUTURE": "Commodity", "MUTUALFUND": "Fund", "CRYPTOCURRENCY": "Crypto",
 }
-INTERVALS = {"15m": 15 * 60, "1h": 3600, "4h": 4 * 3600, "1d": 24 * 3600}
+INTERVALS = {"1m": 60, "5m": 300, "15m": 15 * 60, "1h": 3600, "4h": 4 * 3600, "1d": 24 * 3600}
 YAHOO_FETCH = {  # ui interval -> (yahoo interval, range); 4h is resampled from 1h
+    "1m": ("1m", "7d"),
+    "5m": ("5m", "60d"),
     "15m": ("15m", "60d"),
     "1h": ("60m", "730d"),
     "4h": ("60m", "730d"),
@@ -284,10 +286,13 @@ def fetch(provider: str, symbol: str, interval: str, limit: int = LOOKBACK) -> p
     return fetch_yahoo(symbol, interval, limit)
 
 
-def future_timestamps(times: pd.Series, horizon: int, step: int) -> list:
+def future_timestamps(times: pd.Series, horizon: int, step: int, is_247: bool = False) -> list:
     """Continue the series' own session pattern: only emit future times whose
     (weekday, time-of-day) slot occurs in history. 24/7 markets pass through
     unchanged; stock forecasts skip nights, weekends and other closed hours."""
+    if is_247:
+        t = int(times.iloc[-1])
+        return [t + i * step for i in range(1, horizon + 1)]
     dt = pd.to_datetime(times, unit="s")
     counts = pd.Series(list(zip(dt.dt.weekday, dt.dt.hour, dt.dt.minute))).value_counts()
     # Ignore one-off slots (data anomalies, half-days) so they can't skew the pattern.
@@ -364,7 +369,7 @@ def api_predict():
     if len(df) < 64:
         return jsonify({"error": "Not enough history for this asset/interval"}), 400
 
-    fut = future_timestamps(df["time"], horizon, INTERVALS[interval])
+    fut = future_timestamps(df["time"], horizon, INTERVALS[interval], is_247=(provider == "binance"))
     x_df = df[["open", "high", "low", "close", "volume", "amount"]]
     x_ts = pd.Series(pd.to_datetime(df["time"], unit="s"))
     y_ts = pd.Series(pd.to_datetime(fut, unit="s"))
@@ -539,7 +544,7 @@ def _run_analysis(job_id, provider, symbol, intervals, horizons, models):
                 continue
             df = data[iv]
             last_close = float(df["close"].iloc[-1])
-            fut = future_timestamps(df["time"], max_h, INTERVALS[iv])
+            fut = future_timestamps(df["time"], max_h, INTERVALS[iv], is_247=(provider == "binance"))
             x_df = df[["open", "high", "low", "close", "volume", "amount"]]
             x_ts = pd.Series(pd.to_datetime(df["time"], unit="s"))
             y_ts = pd.Series(pd.to_datetime(fut, unit="s"))
