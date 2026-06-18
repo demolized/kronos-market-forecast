@@ -1,3 +1,14 @@
+---
+title: Kronos Market Forecast
+emoji: 📈
+colorFrom: purple
+colorTo: indigo
+sdk: docker
+app_port: 7860
+pinned: false
+license: mit
+---
+
 # Kronos Market Forecast
 
 A small web app that turns the open-source [Kronos](https://github.com/shiyu-coder/Kronos)
