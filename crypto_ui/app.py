@@ -318,6 +318,11 @@ def index():
     return send_file(Path(__file__).resolve().parent / "index.html")
 
 
+@app.route("/tracker")
+def tracker_page():
+    return send_file(Path(__file__).resolve().parent / "tracker.html")
+
+
 @app.route("/api/search")
 def api_search():
     q = request.args.get("q", "").strip()
@@ -343,6 +348,45 @@ def api_klines():
         "interval": interval,
         "candles": df.drop(columns="amount").to_dict("records"),
     })
+
+
+@app.route("/api/batch-quotes", methods=["POST"])
+def api_batch_quotes():
+    """Fetch latest price, 24h change, and sparkline data for multiple tickers.
+
+    Accepts {"tickers": [{"provider": ..., "symbol": ...}, ...]}.
+    Returns {"quotes": [{"symbol", "provider", "price", "change_pct", "sparkline", "time"}, ...]}.
+    Capped at 20 tickers per request to keep latency reasonable.
+    """
+    body = request.get_json(force=True)
+    tickers = body.get("tickers", [])
+    results = []
+    for t in tickers[:20]:
+        prov = str(t.get("provider", ""))
+        sym = str(t.get("symbol", ""))
+        try:
+            validate(prov, sym, "1h")
+            df = fetch(prov, sym, "1h", limit=50)
+            if len(df) < 2:
+                results.append({"symbol": sym, "provider": prov, "error": "insufficient data"})
+                continue
+            last_close = float(df["close"].iloc[-1])
+            t_last = int(df["time"].iloc[-1])
+            # 24h-ago reference close
+            day_ago_ts = t_last - 86400
+            ref = df[df["time"] <= day_ago_ts]
+            ref_close = float(ref["close"].iloc[-1]) if len(ref) else float(df["close"].iloc[0])
+            chg = (last_close / ref_close - 1.0) * 100.0
+            results.append({
+                "symbol": sym, "provider": prov,
+                "price": last_close,
+                "change_pct": round(chg, 4),
+                "sparkline": [float(v) for v in df["close"].tolist()],
+                "time": t_last,
+            })
+        except Exception as e:
+            results.append({"symbol": sym, "provider": prov, "error": str(e)})
+    return jsonify({"quotes": results})
 
 
 @app.route("/api/predict", methods=["POST"])
@@ -859,4 +903,5 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "8765"))
     print(f"Kronos forecast UI -> http://{host}:{port}")
     print(f"Portfolio analyzer -> http://{host}:{port}/analyzer")
+    print(f"Portfolio tracker  -> http://{host}:{port}/tracker")
     app.run(host=host, port=port, debug=False, threaded=True)

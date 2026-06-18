@@ -1,0 +1,751 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kronos — Portfolio Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:#0a0b10; --panel:#10121a; --border:#1b1e2a; --text:#e8eaf2; --dim:#767d96;
+    --up:#16c784; --down:#ea3943; --accent:#8b5cf6;
+  }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body {
+    margin:0; background:var(--bg); color:var(--text); min-height:100vh;
+    font:14px/1.45 'Inter',system-ui,-apple-system,sans-serif; -webkit-font-smoothing:antialiased;
+  }
+  header {
+    display:flex; align-items:baseline; justify-content:space-between;
+    padding:18px 28px 14px; border-bottom:1px solid var(--border);
+  }
+  .brand { font-size:13px; font-weight:600; letter-spacing:.38em; }
+  .brand em { font-style:normal; color:var(--accent); }
+  .brand span { letter-spacing:.04em; font-weight:400; color:var(--dim); margin-left:14px; }
+  .nav a { color:var(--dim); text-decoration:none; font-size:12px; margin-left:18px; }
+  .nav a:hover { color:var(--text); }
+  .nav a.on { color:var(--accent); }
+
+  /* ticker tape */
+  .tape { overflow:hidden; border-bottom:1px solid var(--border); height:38px; position:relative; }
+  .tape-track { display:flex; gap:32px; animation:scroll linear infinite; white-space:nowrap; align-items:center; height:100%; padding:0 16px; }
+  @keyframes scroll { 0%{transform:translateX(0)} 100%{transform:translateX(-50%)} }
+  .tape-item { display:flex; align-items:center; gap:8px; font-size:12px; font-variant-numeric:tabular-nums; cursor:pointer; padding:0 4px; transition:color .15s; }
+  .tape-item:hover { color:var(--accent); }
+  .tape-item:hover .tape-sym { color:var(--accent); }
+  .tape-sym { font-weight:600; color:var(--text); transition:color .15s; }
+  .tape-empty { display:flex; align-items:center; justify-content:center; height:100%; color:var(--dim); font-size:12px; }
+
+  /* main */
+  main { padding:18px 28px 40px; }
+  .row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:14px; }
+  .lbl { font-size:10px; text-transform:uppercase; letter-spacing:.12em; color:var(--dim); }
+
+  /* settings panel */
+  .settings-toggle { display:flex; align-items:center; gap:8px; background:none; border:1px solid var(--border);
+    border-radius:10px; padding:8px 14px; color:var(--dim); font:500 12px 'Inter',sans-serif;
+    cursor:pointer; transition:all .2s; }
+  .settings-toggle:hover { border-color:#2b3044; color:var(--text); }
+  .settings-toggle .chev { transition:transform .25s; font-size:10px; }
+  .settings-toggle.open .chev { transform:rotate(180deg); }
+  .settings-body { max-height:0; overflow:hidden; transition:max-height .35s ease; }
+  .settings-body.open { max-height:260px; }
+  .settings-inner { padding:14px 0 10px; display:flex; flex-direction:column; gap:10px; }
+  .settings-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+
+  /* search */
+  .search-wrap { position:relative; flex:1 1 320px; max-width:460px; }
+  #q { width:100%; background:var(--panel); border:1px solid var(--border); color:var(--text);
+    border-radius:999px; padding:9px 18px; font:400 13px 'Inter',sans-serif; outline:none; }
+  #q:focus { border-color:rgba(139,92,246,.55); }
+  #q::placeholder { color:#4d5469; }
+  .dropdown { position:absolute; top:calc(100% + 6px); left:0; right:0; z-index:20;
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    max-height:320px; overflow-y:auto; box-shadow:0 14px 40px rgba(0,0,0,.5); }
+  .opt { display:flex; align-items:center; gap:10px; padding:9px 14px; cursor:pointer; font-size:12px; }
+  .opt:hover,.opt.sel { background:rgba(139,92,246,.10); }
+  .opt .sym { font-weight:600; min-width:84px; }
+  .opt .nm { color:var(--dim); flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .opt .ex { color:#4d5469; font-size:10px; }
+  .none { padding:12px 14px; color:var(--dim); font-size:12px; }
+
+  .badge { font-size:9px; font-weight:600; text-transform:uppercase; letter-spacing:.1em;
+    padding:2px 8px; border-radius:999px; border:1px solid var(--dim); color:var(--dim); white-space:nowrap; }
+  .badge[data-k="Crypto"]{border-color:#8b5cf6;color:#a78bfa}
+  .badge[data-k="Equity"]{border-color:#16c784;color:#34d399}
+  .badge[data-k="ETF"]{border-color:#2dd4bf;color:#5eead4}
+  .badge[data-k="Forex"]{border-color:#60a5fa;color:#93c5fd}
+  .badge[data-k="Index"]{border-color:#f59e0b;color:#fbbf24}
+  .badge[data-k="Commodity"]{border-color:#fb923c;color:#fdba74}
+
+  .pill { border:1px solid var(--border); background:transparent; color:var(--dim); border-radius:999px;
+    padding:5px 13px; font:500 12px 'Inter',sans-serif; cursor:pointer; transition:all .15s; }
+  .pill:hover { border-color:#2b3044; color:var(--text); }
+  .pill.on { background:rgba(139,92,246,.13); border-color:rgba(139,92,246,.55); color:var(--text); }
+
+  /* summary bar */
+  .banner { display:flex; flex-wrap:wrap; gap:10px; margin-bottom:16px; }
+  .chip { border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-size:12px;
+    color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .chip b { font-weight:600; color:var(--text); }
+  .chip.good b { color:var(--up); } .chip.bad b { color:var(--down); }
+
+  /* grid */
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; }
+  .card {
+    background:var(--panel); border:1px solid var(--border); border-radius:14px;
+    padding:16px 18px; position:relative; transition:border-color .2s;
+  }
+  .card:hover { border-color:rgba(139,92,246,.3); }
+  .card.analyzing { border-color:rgba(139,92,246,.5); }
+  .card-head { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+  .card-sym { font-weight:600; font-size:14px; }
+  .card-name { color:var(--dim); font-size:12px; margin-left:2px; }
+  .card-close { position:absolute; top:12px; right:14px; background:none; border:none;
+    color:var(--dim); font-size:16px; cursor:pointer; padding:2px 6px; line-height:1; }
+  .card-close:hover { color:var(--down); }
+  .card-price-row { display:flex; align-items:baseline; gap:10px; margin-bottom:8px; }
+  .card-price { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .card-chg { font-size:12px; font-variant-numeric:tabular-nums; }
+  .up { color:var(--up); } .down { color:var(--down); }
+  .sparkline-wrap { width:100%; height:60px; margin-bottom:10px; }
+  .sparkline-wrap canvas { width:100%; height:100%; display:block; }
+
+  .card-analysis { font-size:12px; color:var(--dim); margin-bottom:8px; line-height:1.55; }
+  .card-analysis b { font-weight:600; }
+
+  .card-actions { display:flex; align-items:center; gap:10px; }
+  .btn-analyze { border:1px solid var(--accent); background:transparent; color:#a78bfa;
+    border-radius:999px; padding:6px 18px; font:600 12px 'Inter',sans-serif;
+    cursor:pointer; transition:all .15s; }
+  .btn-analyze:hover:not(:disabled) { background:rgba(139,92,246,.15); }
+  .btn-analyze:disabled { opacity:.4; cursor:default; }
+  .card-progress { flex:1; height:5px; background:var(--border); border-radius:999px; overflow:hidden; }
+  .card-progress > div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  .card-status { font-size:11px; color:var(--dim); }
+  .card-queue { font-size:11px; color:var(--accent); font-weight:500; }
+
+  /* empty state */
+  #empty { display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:8px; color:var(--dim); font-size:13px; padding:80px 20px; }
+  #empty .big { font-size:15px; color:var(--text); }
+
+  footer {
+    display:flex; justify-content:space-between; padding:10px 28px 14px;
+    font-size:11px; color:var(--dim);
+  }
+  #status.err { color:var(--down); }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">KRONOS<em>.</em><span>portfolio tracker</span></div>
+  <div class="nav">
+    <a href="/">Chart</a>
+    <a href="/analyzer">Analyzer</a>
+    <a href="/tracker" class="on">Tracker</a>
+  </div>
+</header>
+
+<div class="tape" id="tape">
+  <div class="tape-empty" id="tapeEmpty">Add tickers to see live prices</div>
+  <div class="tape-track" id="tapeTrack" hidden></div>
+</div>
+
+<main>
+  <!-- Settings Panel -->
+  <button class="settings-toggle" id="settingsToggle" onclick="toggleSettings()">⚙ Analysis Settings <span class="chev">▼</span></button>
+  <div class="settings-body" id="settingsBody">
+    <div class="settings-inner">
+      <div class="settings-row"><span class="lbl">Intervals</span><span id="sIntervals"></span></div>
+      <div class="settings-row"><span class="lbl">Horizons</span><span id="sHorizons"></span></div>
+      <div class="settings-row"><span class="lbl">Model</span><span id="sModels"></span></div>
+      <div class="settings-row"><span class="lbl">Auto-refresh</span><span id="sRefresh"></span></div>
+    </div>
+  </div>
+
+  <!-- Search -->
+  <div class="row" style="margin-top:14px">
+    <div class="search-wrap">
+      <input id="q" placeholder="Search a ticker to track — BTC, AAPL, gold, EUR/USD…"
+             autocomplete="off" spellcheck="false">
+      <div class="dropdown" id="dd" hidden></div>
+    </div>
+    <button id="runAll" class="btn-analyze" style="padding:8px 22px" hidden>Analyze All</button>
+  </div>
+
+  <!-- Portfolio Summary -->
+  <div class="banner" id="banner"></div>
+
+  <!-- Watchlist Grid -->
+  <div class="grid" id="grid"></div>
+
+  <!-- Empty State -->
+  <div id="empty">
+    <div class="big">No assets tracked</div>
+    <div>Search above to add tickers to your watchlist</div>
+  </div>
+</main>
+
+<footer>
+  <span id="status">add tickers to begin tracking</span>
+  <span>research demo · not financial advice</span>
+</footer>
+
+<script>
+/* ===== constants & state ===== */
+const ALL_INTERVALS = ['1h','4h','1d'];
+const ALL_HORIZONS  = [12, 24, 48];
+const ALL_MODELS    = ['small','base'];
+const REFRESH_OPTS  = [
+  {label:'Off',     ms:0},
+  {label:'5 min',   ms:300000},
+  {label:'15 min',  ms:900000},
+  {label:'30 min',  ms:1800000},
+  {label:'1 hour',  ms:3600000},
+];
+
+const state = {
+  watchlist: [],
+  settings: { intervals:['1h','4h'], horizons:[24], models:['small'], autoRefresh:0 },
+  quotes: {},
+  analyses: {},
+  analysisQueue: [],
+  currentAnalysis: null,
+  autoTimer: null,
+  quoteTimer: null,
+};
+
+const $ = (s)=>document.querySelector(s);
+const $$ = (s)=>document.querySelectorAll(s);
+const esc = (s)=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (p)=> p >= 1000 ? p.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+               : p >= 1    ? p.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
+               : Number(p.toPrecision(4)).toString();
+const signed = (v)=>`${v>=0?'+':''}${v.toFixed(2)}%`;
+
+function setStatus(msg, err=false) {
+  const el=$('#status'); el.textContent=msg; el.className=err?'err':'';
+}
+
+/* ===== localStorage ===== */
+function loadState() {
+  try {
+    const wl = JSON.parse(localStorage.getItem('kronos_tracker_watchlist'));
+    if (Array.isArray(wl)) state.watchlist = wl;
+  } catch {}
+  try {
+    const s = JSON.parse(localStorage.getItem('kronos_tracker_settings'));
+    if (s) {
+      if (Array.isArray(s.intervals) && s.intervals.length) state.settings.intervals = s.intervals;
+      if (Array.isArray(s.horizons) && s.horizons.length) state.settings.horizons = s.horizons;
+      if (Array.isArray(s.models) && s.models.length) state.settings.models = s.models;
+      if (typeof s.autoRefresh === 'number') state.settings.autoRefresh = s.autoRefresh;
+    }
+  } catch {}
+  // init analysis state for all tickers
+  state.watchlist.forEach(t => {
+    if (!state.analyses[t.symbol]) state.analyses[t.symbol] = {status:'idle',results:[],summary:null,jobId:null,progress:0};
+  });
+}
+function saveWatchlist() { localStorage.setItem('kronos_tracker_watchlist', JSON.stringify(state.watchlist)); }
+function saveSettings() { localStorage.setItem('kronos_tracker_settings', JSON.stringify(state.settings)); }
+
+/* ===== settings panel ===== */
+function toggleSettings() {
+  const btn = $('#settingsToggle'), body = $('#settingsBody');
+  btn.classList.toggle('open');
+  body.classList.toggle('open');
+}
+
+function initSettings() {
+  // intervals — multi-select
+  const intWrap = $('#sIntervals');
+  ALL_INTERVALS.forEach(v => {
+    const b = document.createElement('button');
+    b.className = 'pill' + (state.settings.intervals.includes(v) ? ' on' : '');
+    b.textContent = v.toUpperCase();
+    b.onclick = () => {
+      const idx = state.settings.intervals.indexOf(v);
+      if (idx >= 0 && state.settings.intervals.length > 1) state.settings.intervals.splice(idx,1);
+      else if (idx < 0) state.settings.intervals.push(v);
+      b.classList.toggle('on', state.settings.intervals.includes(v));
+      saveSettings();
+    };
+    intWrap.appendChild(b);
+  });
+  // horizons — multi-select
+  const hWrap = $('#sHorizons');
+  ALL_HORIZONS.forEach(v => {
+    const b = document.createElement('button');
+    b.className = 'pill' + (state.settings.horizons.includes(v) ? ' on' : '');
+    b.textContent = `${v} bars`;
+    b.onclick = () => {
+      const idx = state.settings.horizons.indexOf(v);
+      if (idx >= 0 && state.settings.horizons.length > 1) state.settings.horizons.splice(idx,1);
+      else if (idx < 0) state.settings.horizons.push(v);
+      b.classList.toggle('on', state.settings.horizons.includes(v));
+      saveSettings();
+    };
+    hWrap.appendChild(b);
+  });
+  // models — multi-select
+  const mWrap = $('#sModels');
+  ALL_MODELS.forEach(v => {
+    const b = document.createElement('button');
+    b.className = 'pill' + (state.settings.models.includes(v) ? ' on' : '');
+    b.textContent = v[0].toUpperCase() + v.slice(1);
+    b.onclick = () => {
+      const idx = state.settings.models.indexOf(v);
+      if (idx >= 0 && state.settings.models.length > 1) state.settings.models.splice(idx,1);
+      else if (idx < 0) state.settings.models.push(v);
+      b.classList.toggle('on', state.settings.models.includes(v));
+      saveSettings();
+    };
+    mWrap.appendChild(b);
+  });
+  // auto-refresh — single-select
+  const rWrap = $('#sRefresh');
+  REFRESH_OPTS.forEach(o => {
+    const b = document.createElement('button');
+    b.className = 'pill' + (state.settings.autoRefresh === o.ms ? ' on' : '');
+    b.textContent = o.label;
+    b.onclick = () => {
+      state.settings.autoRefresh = o.ms;
+      rWrap.querySelectorAll('.pill').forEach(p => p.classList.remove('on'));
+      b.classList.add('on');
+      saveSettings();
+      setAutoRefresh(o.ms);
+    };
+    rWrap.appendChild(b);
+  });
+}
+
+/* ===== search ===== */
+const qEl=$('#q'), dd=$('#dd');
+let ddItems=[], ddSel=-1, debounce=null, inflight=null;
+
+qEl.addEventListener('input',()=>{clearTimeout(debounce);debounce=setTimeout(doSearch,280);});
+qEl.addEventListener('keydown',(e)=>{
+  if(dd.hidden) return;
+  if(e.key==='ArrowDown'){e.preventDefault();moveSel(1);}
+  else if(e.key==='ArrowUp'){e.preventDefault();moveSel(-1);}
+  else if(e.key==='Enter'){e.preventDefault();if(ddItems.length)pickResult(ddItems[Math.max(ddSel,0)]);}
+  else if(e.key==='Escape') dd.hidden=true;
+});
+qEl.addEventListener('blur',()=>setTimeout(()=>dd.hidden=true,150));
+
+async function doSearch() {
+  const term=qEl.value.trim(); if(!term){dd.hidden=true;return;}
+  inflight?.abort(); inflight=new AbortController();
+  try {
+    const r=await fetch(`/api/search?q=${encodeURIComponent(term)}`,{signal:inflight.signal});
+    const j=await r.json(); if(term!==qEl.value.trim()) return;
+    ddItems=j.results||[]; ddSel=-1; renderDD();
+  } catch(e){ if(e.name!=='AbortError') dd.hidden=true; }
+}
+function renderDD() {
+  if(!ddItems.length){dd.innerHTML='<div class="none">no matches</div>';dd.hidden=false;return;}
+  dd.innerHTML=ddItems.map((it,i)=>`<div class="opt${i===ddSel?' sel':''}" data-i="${i}">
+    <span class="badge" data-k="${esc(it.klass)}">${esc(it.klass)}</span>
+    <span class="sym">${esc(it.symbol)}</span><span class="nm">${esc(it.name)}</span>
+    <span class="ex">${esc(it.exchange)}</span></div>`).join('');
+  dd.hidden=false;
+  dd.querySelectorAll('.opt').forEach(el=>el.addEventListener('mousedown',()=>pickResult(ddItems[+el.dataset.i])));
+}
+function moveSel(d){ddSel=(ddSel+d+ddItems.length)%ddItems.length;renderDD();
+  dd.querySelector('.opt.sel')?.scrollIntoView({block:'nearest'});}
+
+function pickResult(it) {
+  dd.hidden=true; qEl.value='';
+  addTicker(it);
+}
+
+/* ===== ticker management ===== */
+function addTicker(item) {
+  if (state.watchlist.some(t => t.symbol === item.symbol && t.provider === item.provider)) return;
+  state.watchlist.push(item);
+  state.analyses[item.symbol] = {status:'idle',results:[],summary:null,jobId:null,progress:0};
+  saveWatchlist();
+  renderAll();
+  fetchQuotes();
+  // start quote refresh on first add
+  if (!state.quoteTimer) state.quoteTimer = setInterval(fetchQuotes, 30000);
+}
+
+function removeTicker(symbol) {
+  state.watchlist = state.watchlist.filter(t => t.symbol !== symbol);
+  delete state.quotes[symbol];
+  delete state.analyses[symbol];
+  // remove from queue if present
+  state.analysisQueue = state.analysisQueue.filter(s => s !== symbol);
+  if (state.currentAnalysis === symbol) state.currentAnalysis = null;
+  saveWatchlist();
+  renderAll();
+}
+
+/* ===== quotes ===== */
+async function fetchQuotes() {
+  if (!state.watchlist.length) return;
+  try {
+    const tickers = state.watchlist.map(t => ({provider:t.provider, symbol:t.symbol}));
+    const r = await fetch('/api/batch-quotes', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({tickers})
+    });
+    const j = await r.json();
+    if (j.quotes) {
+      j.quotes.forEach(q => {
+        state.quotes[q.symbol] = { price:q.price, change_pct:q.change_pct, sparkline:q.sparkline||[], time:q.time };
+      });
+    }
+    renderTape();
+    renderCards();
+  } catch {}
+}
+
+/* ===== ticker tape ===== */
+function renderTape() {
+  const track = $('#tapeTrack'), empty = $('#tapeEmpty');
+  if (!state.watchlist.length) {
+    track.hidden = true; empty.hidden = false; return;
+  }
+  empty.hidden = true; track.hidden = false;
+  const items = state.watchlist.map(t => {
+    const q = state.quotes[t.symbol];
+    const price = q ? fmt(q.price) : '—';
+    const chg = q ? q.change_pct : 0;
+    const cls = chg >= 0 ? 'up' : 'down';
+    return `<div class="tape-item" data-sym="${esc(t.symbol)}" onclick="scrollToCard('${esc(t.symbol)}')">
+      <span class="tape-sym">${esc(t.symbol)}</span>
+      <span>${price}</span>
+      <span class="${cls}">${signed(chg)}</span>
+    </div>`;
+  }).join('');
+  // duplicate for seamless loop
+  track.innerHTML = items + items;
+  const count = state.watchlist.length;
+  track.style.animationDuration = `${Math.max(20, count * 4)}s`;
+}
+
+function scrollToCard(sym) {
+  const card = document.getElementById('card-' + sym);
+  if (card) card.scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+/* ===== sparkline ===== */
+function drawSparkline(canvas, data, isUp) {
+  const ctx = canvas.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+  if (!data || data.length < 2) return;
+  const min = Math.min(...data), max = Math.max(...data);
+  const range = max - min || 1;
+  const color = isUp ? '#16c784' : '#ea3943';
+  ctx.beginPath();
+  data.forEach((v, i) => {
+    const x = (i / (data.length - 1)) * w;
+    const y = h - ((v - min) / range) * (h * 0.8) - h * 0.1;
+    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  // gradient fill
+  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, isUp ? 'rgba(22,199,132,0.12)' : 'rgba(234,57,67,0.12)');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grad;
+  ctx.fill();
+}
+
+/* ===== render cards ===== */
+function renderCards() {
+  const grid = $('#grid');
+  grid.innerHTML = '';
+  state.watchlist.forEach(t => {
+    const q = state.quotes[t.symbol];
+    const a = state.analyses[t.symbol] || {status:'idle',results:[],summary:null,progress:0};
+    const isUp = q ? q.change_pct >= 0 : true;
+    const isAnalyzing = a.status === 'running';
+    const queueIdx = state.analysisQueue.indexOf(t.symbol);
+
+    let card = document.createElement('div');
+    card.className = 'card' + (isAnalyzing ? ' analyzing' : '');
+    card.id = 'card-' + t.symbol;
+
+    // header
+    let html = `<div class="card-head">
+      <span class="badge" data-k="${esc(t.klass)}">${esc(t.klass)}</span>
+      <a href="/?sym=${encodeURIComponent(t.symbol)}" style="text-decoration:none;color:inherit" title="Open in chart">
+        <span class="card-sym">${esc(t.symbol)}</span>
+      </a>
+      <span class="card-name">· ${esc(t.name)}</span>
+    </div>
+    <button class="card-close" onclick="removeTicker('${esc(t.symbol)}')" title="Remove">×</button>`;
+
+    // price row
+    if (q) {
+      const cls = q.change_pct >= 0 ? 'up' : 'down';
+      const arrow = q.change_pct >= 0 ? '▲' : '▼';
+      html += `<div class="card-price-row">
+        <span class="card-price">${fmt(q.price)}</span>
+        <span class="card-chg ${cls}">${signed(q.change_pct)} 24h ${arrow}</span>
+      </div>`;
+    } else {
+      html += `<div class="card-price-row"><span class="card-price" style="color:var(--dim)">—</span></div>`;
+    }
+
+    // sparkline
+    html += `<div class="sparkline-wrap"><canvas id="spark-${esc(t.symbol)}"></canvas></div>`;
+
+    // analysis results
+    if (a.status === 'done' && a.summary) {
+      const S = a.summary;
+      const cls = S.avg_delta_pct >= 0 ? 'up' : 'down';
+      const bestIv = state.settings.intervals[0] || '1h';
+      const bestH = state.settings.horizons[0] || 24;
+      html += `<div class="card-analysis">
+        <div>Analysis: <b class="${cls}">${signed(S.avg_delta_pct)}</b> expected</div>
+        <div>${S.bullish} bullish · ${S.bearish} bearish · avg ${signed(S.avg_delta_pct)}</div>
+      </div>`;
+    } else if (a.status === 'error') {
+      html += `<div class="card-analysis" style="color:var(--down)">Analysis failed</div>`;
+    }
+
+    // actions
+    html += `<div class="card-actions">`;
+    if (a.status === 'running') {
+      const pct = a.progress;
+      html += `<div class="card-progress"><div style="width:${pct}%"></div></div>
+        <span class="card-status">${pct}%</span>`;
+    } else if (a.status === 'done') {
+      html += `<button class="btn-analyze" onclick="analyzeOne('${esc(t.symbol)}')">Re-analyze</button>`;
+    } else if (a.status === 'error') {
+      html += `<button class="btn-analyze" onclick="analyzeOne('${esc(t.symbol)}')">Retry</button>`;
+    } else if (queueIdx >= 0) {
+      html += `<span class="card-queue">Queued (${queueIdx + 1}${queueIdx === 0 ? 'st' : queueIdx === 1 ? 'nd' : queueIdx === 2 ? 'rd' : 'th'})</span>`;
+    } else {
+      html += `<button class="btn-analyze" onclick="analyzeOne('${esc(t.symbol)}')">Analyze</button>`;
+    }
+    html += `</div>`;
+
+    card.innerHTML = html;
+    grid.appendChild(card);
+  });
+
+  // draw sparklines after DOM insertion
+  requestAnimationFrame(() => {
+    state.watchlist.forEach(t => {
+      const q = state.quotes[t.symbol];
+      if (q && q.sparkline && q.sparkline.length >= 2) {
+        const canvas = document.getElementById('spark-' + t.symbol);
+        if (canvas) drawSparkline(canvas, q.sparkline, q.change_pct >= 0);
+      }
+    });
+  });
+}
+
+/* ===== portfolio summary ===== */
+function updateSummary() {
+  const banner = $('#banner');
+  const completed = Object.entries(state.analyses).filter(([,a]) => a.status === 'done' && a.summary);
+  if (!completed.length) { banner.innerHTML = ''; return; }
+
+  let totalBullish = 0, totalBearish = 0, totalDelta = 0, count = 0;
+  let mostBullish = null, mostBearish = null;
+
+  completed.forEach(([sym, a]) => {
+    const S = a.summary;
+    totalBullish += S.bullish;
+    totalBearish += S.bearish;
+    totalDelta += S.avg_delta_pct;
+    count++;
+    if (!mostBullish || S.avg_delta_pct > mostBullish.delta) mostBullish = {sym, delta:S.avg_delta_pct};
+    if (!mostBearish || S.avg_delta_pct < mostBearish.delta) mostBearish = {sym, delta:S.avg_delta_pct};
+  });
+
+  const avgDelta = totalDelta / count;
+  let chips = [];
+  chips.push(`<div class="chip">tracked <b>${state.watchlist.length}</b></div>`);
+  chips.push(`<div class="chip good">bullish <b>${totalBullish}</b></div>`);
+  chips.push(`<div class="chip bad">bearish <b>${totalBearish}</b></div>`);
+  chips.push(`<div class="chip">avg move <b class="${avgDelta>=0?'':'bad'}">${signed(avgDelta)}</b></div>`);
+  if (mostBullish) chips.push(`<div class="chip good">most bullish <b>${esc(mostBullish.sym)} ${signed(mostBullish.delta)}</b></div>`);
+  if (mostBearish) chips.push(`<div class="chip bad">most bearish <b>${esc(mostBearish.sym)} ${signed(mostBearish.delta)}</b></div>`);
+  banner.innerHTML = chips.join('');
+}
+
+/* ===== analysis ===== */
+async function analyzeOne(symbol) {
+  const ticker = state.watchlist.find(t => t.symbol === symbol);
+  if (!ticker) return;
+  const a = state.analyses[symbol];
+  if (a.status === 'running') return;
+
+  a.status = 'running'; a.progress = 0; a.results = []; a.summary = null;
+  state.currentAnalysis = symbol;
+  renderCards();
+
+  try {
+    const body = {
+      provider: ticker.provider, symbol: ticker.symbol,
+      intervals: state.settings.intervals,
+      horizons: state.settings.horizons.sort((a,b)=>a-b),
+      models: state.settings.models
+    };
+    const r = await fetch('/api/analyze', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    a.jobId = j.job_id;
+    pollAnalysis(symbol, j.job_id);
+  } catch(e) {
+    a.status = 'error';
+    state.currentAnalysis = null;
+    setStatus(`${symbol}: ${e.message}`, true);
+    renderCards();
+    processAnalysisQueue();
+  }
+}
+
+function pollAnalysis(symbol, jobId) {
+  const poll = setInterval(async () => {
+    const a = state.analyses[symbol];
+    if (!a || a.jobId !== jobId) { clearInterval(poll); return; }
+    try {
+      const r = await fetch(`/api/analyze/${jobId}`);
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || r.statusText);
+
+      const pct = j.total_forecasts ? Math.round(j.done_forecasts / j.total_forecasts * 100) : 0;
+      a.progress = pct;
+      a.results = j.results;
+
+      if (j.status === 'running') {
+        setStatus(`analyzing ${esc(symbol)} · ${j.done_forecasts}/${j.total_forecasts} · ${pct}%`);
+        renderCards();
+      } else {
+        clearInterval(poll);
+        if (j.status === 'error') {
+          a.status = 'error';
+          setStatus(`${symbol}: analysis error`, true);
+        } else {
+          a.status = 'done';
+          a.summary = j.summary;
+          a.results = j.results;
+          setStatus(`${symbol} analysis complete`);
+        }
+        state.currentAnalysis = null;
+        renderCards();
+        updateSummary();
+        processAnalysisQueue();
+      }
+    } catch(e) {
+      clearInterval(poll);
+      a.status = 'error';
+      state.currentAnalysis = null;
+      setStatus(`${symbol}: ${e.message}`, true);
+      renderCards();
+      processAnalysisQueue();
+    }
+  }, 1500);
+}
+
+/* ===== auto-analysis queue ===== */
+function startAutoAnalysis() {
+  state.analysisQueue = state.watchlist
+    .map(t => t.symbol)
+    .filter(s => state.currentAnalysis !== s);
+  if (state.currentAnalysis) {
+    state.analysisQueue = state.analysisQueue.filter(s => s !== state.currentAnalysis);
+  }
+  renderCards();
+  processAnalysisQueue();
+}
+
+function processAnalysisQueue() {
+  if (state.currentAnalysis) return; // wait for current to finish
+  if (!state.analysisQueue.length) {
+    updateAutoStatus();
+    return;
+  }
+  const next = state.analysisQueue.shift();
+  analyzeOne(next);
+  renderCards();
+}
+
+/* ===== auto-refresh ===== */
+function setAutoRefresh(ms) {
+  if (state.autoTimer) { clearInterval(state.autoTimer); state.autoTimer = null; }
+  state.settings.autoRefresh = ms;
+  if (ms > 0 && state.watchlist.length) {
+    state.autoTimer = setInterval(() => {
+      startAutoAnalysis();
+    }, ms);
+  }
+  updateAutoStatus();
+}
+
+let autoCountdown = null;
+function updateAutoStatus() {
+  if (autoCountdown) { clearInterval(autoCountdown); autoCountdown = null; }
+  if (!state.settings.autoRefresh || !state.watchlist.length) return;
+  // show countdown
+  let nextFire = state.settings.autoRefresh / 1000;
+  autoCountdown = setInterval(() => {
+    nextFire--;
+    if (nextFire <= 0) nextFire = state.settings.autoRefresh / 1000;
+    if (!state.currentAnalysis && !state.analysisQueue.length) {
+      const m = Math.floor(nextFire / 60), s = Math.floor(nextFire % 60);
+      setStatus(`next auto-analysis in ${m}:${s.toString().padStart(2,'0')}`);
+    }
+  }, 1000);
+}
+
+/* ===== render all ===== */
+function renderAll() {
+  const hasItems = state.watchlist.length > 0;
+  $('#empty').hidden = hasItems;
+  $('#grid').style.display = hasItems ? '' : 'none';
+  $('#runAll').hidden = !hasItems;
+  renderTape();
+  renderCards();
+  updateSummary();
+  if (!hasItems) setStatus('add tickers to begin tracking');
+  else setStatus(`tracking ${state.watchlist.length} asset${state.watchlist.length > 1 ? 's' : ''}`);
+}
+
+$('#runAll').onclick = () => {
+  if (!state.watchlist.length) return;
+  startAutoAnalysis();
+};
+
+/* ===== init ===== */
+loadState();
+initSettings();
+renderAll();
+
+// initial quote fetch + interval
+if (state.watchlist.length) {
+  fetchQuotes();
+  state.quoteTimer = setInterval(fetchQuotes, 30000);
+}
+
+// restore auto-refresh
+if (state.settings.autoRefresh > 0) {
+  setAutoRefresh(state.settings.autoRefresh);
+}
+
+qEl.focus();
+</script>
+</body>
+</html>
