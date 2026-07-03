@@ -41,6 +41,10 @@ BINANCE_HOSTS = [
     "https://data-api.binance.vision",  # public market-data domain
     "https://api.binance.com",
 ]
+# Binance geo-blocks US IPs (HTTP 451) — hosted Spaces run there, so fall back
+# to MEXC, whose public /api/v3 mirrors Binance's format and symbol names.
+MEXC_HOST = "https://api.mexc.com"
+MEXC_INTERVAL = {"1m": "1m", "5m": "5m", "15m": "15m", "1h": "60m", "4h": "4h", "1d": "1d"}
 YAHOO_UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
 YAHOO_CLASS = {
     "EQUITY": "Equity", "ETF": "ETF", "INDEX": "Index", "CURRENCY": "Forex",
@@ -114,6 +118,18 @@ def binance_universe() -> list:
                 break
             except Exception:
                 continue
+        if not _binance_cache["symbols"]:  # Binance unreachable (e.g. 451): use MEXC
+            try:
+                r = requests.get(f"{MEXC_HOST}/api/v3/exchangeInfo", timeout=20)
+                r.raise_for_status()
+                _binance_cache["symbols"] = [
+                    {"symbol": s["symbol"], "base": s["baseAsset"], "quote": s["quoteAsset"]}
+                    for s in r.json()["symbols"]
+                    if s.get("status") == "1" and s.get("isSpotTradingAllowed")
+                ]
+                _binance_cache["ts"] = time.time()
+            except Exception:
+                pass
     return _binance_cache["symbols"]
 
 
@@ -186,11 +202,13 @@ def validate(provider: str, symbol: str, interval: str) -> None:
 
 
 def fetch_binance(symbol: str, interval: str, limit: int) -> pd.DataFrame:
-    params = {"symbol": symbol, "interval": interval, "limit": min(limit + 1, 1000)}
-    last_err = None
+    n = min(limit + 1, 1000)
+    last_err, rows = None, None
     for host in BINANCE_HOSTS:
         try:
-            r = requests.get(f"{host}/api/v3/klines", params=params, timeout=15)
+            r = requests.get(f"{host}/api/v3/klines",
+                             params={"symbol": symbol, "interval": interval, "limit": n},
+                             timeout=15)
             if r.status_code == 400:
                 raise ValueError(f"Unknown symbol {symbol}")
             r.raise_for_status()
@@ -200,8 +218,19 @@ def fetch_binance(symbol: str, interval: str, limit: int) -> pd.DataFrame:
             raise
         except Exception as e:
             last_err = e
-    else:
-        raise RuntimeError(f"Market data unavailable: {last_err}")
+    if rows is None:  # Binance unreachable (e.g. 451 geo-block): try MEXC
+        try:
+            r = requests.get(f"{MEXC_HOST}/api/v3/klines",
+                             params={"symbol": symbol, "interval": MEXC_INTERVAL[interval], "limit": n},
+                             timeout=15)
+            if r.status_code == 400:
+                raise ValueError(f"Unknown symbol {symbol}")
+            r.raise_for_status()
+            rows = r.json()
+        except ValueError:
+            raise
+        except Exception:
+            raise RuntimeError(f"Market data unavailable: {last_err}")
 
     df = pd.DataFrame(
         [
