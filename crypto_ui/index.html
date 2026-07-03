@@ -499,6 +499,20 @@ pills('#models', Object.keys(MODEL_PARAMS), state.model, v => v[0].toUpperCase()
 });
 $('#go').onclick = runForecast;
 
+/* ---------- initial load: URL params (from tracker links) or BTC by default ---------- */
+(function autoLoad() {
+  const p = new URLSearchParams(location.search);
+  const sym = p.get('sym');
+  const it = sym ? {
+    provider: p.get('provider') || 'binance',
+    symbol: sym,
+    name: p.get('name') || sym,
+    klass: p.get('klass') || 'Crypto',
+    exchange: p.get('exchange') || '',
+  } : { provider: 'binance', symbol: 'BTCUSDT', name: 'BTC/USDT', klass: 'Crypto', exchange: 'Binance' };
+  loadAsset(it);
+})();
+
 qEl.focus();
 </script>
 </body>
