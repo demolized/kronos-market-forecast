@@ -6,6 +6,7 @@
 <title>Kronos — Portfolio Tracker</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
   :root {
     --bg:#0a0b10; --panel:#10121a; --border:#1b1e2a; --text:#e8eaf2; --dim:#767d96;
@@ -93,7 +94,7 @@
   .chip.good b { color:var(--up); } .chip.bad b { color:var(--down); }
 
   /* grid */
-  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(380px,1fr)); gap:16px; }
   .card {
     background:var(--panel); border:1px solid var(--border); border-radius:14px;
     padding:16px 18px; position:relative; transition:border-color .2s;
@@ -110,8 +111,20 @@
   .card-price { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
   .card-chg { font-size:12px; font-variant-numeric:tabular-nums; }
   .up { color:var(--up); } .down { color:var(--down); }
-  .sparkline-wrap { width:100%; height:60px; margin-bottom:10px; }
-  .sparkline-wrap canvas { width:100%; height:100%; display:block; }
+  .card-chart { width:100%; height:200px; margin-bottom:10px; }
+
+  /* trade setup chips (entry / stop / targets) */
+  .card-trade { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .tl { border:1px solid var(--border); border-radius:6px; padding:3px 9px; font-size:11px;
+    color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .tl b { color:var(--text); font-weight:600; }
+  .tl.dir { font-weight:600; text-transform:uppercase; letter-spacing:.06em; }
+  .tl.dir.up { border-color:rgba(22,199,132,.5); color:var(--up); }
+  .tl.dir.down { border-color:rgba(234,57,67,.5); color:var(--down); }
+  .tl.entry b { color:#a78bfa; }
+  .tl.stop b { color:var(--down); }
+  .tl.tp b { color:var(--up); }
+  .trade-note { font-size:11px; color:var(--dim); margin-bottom:8px; line-height:1.5; }
 
   .card-analysis { font-size:12px; color:var(--dim); margin-bottom:8px; line-height:1.55; }
   .card-analysis b { font-weight:600; }
@@ -273,6 +286,7 @@ function initSettings() {
       else if (idx < 0) state.settings.intervals.push(v);
       b.classList.toggle('on', state.settings.intervals.includes(v));
       saveSettings();
+      refreshAllCardKlines(); // card charts follow the primary interval
     };
     intWrap.appendChild(b);
   });
@@ -435,120 +449,217 @@ function scrollToCard(sym) {
   if (card) card.scrollIntoView({behavior:'smooth', block:'center'});
 }
 
-/* ===== sparkline ===== */
-function drawSparkline(canvas, data, isUp) {
-  const ctx = canvas.getContext('2d');
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth, h = canvas.clientHeight;
-  canvas.width = w * dpr; canvas.height = h * dpr;
-  ctx.scale(dpr, dpr);
-  ctx.clearRect(0, 0, w, h);
-  if (!data || data.length < 2) return;
-  const min = Math.min(...data), max = Math.max(...data);
-  const range = max - min || 1;
-  const color = isUp ? '#16c784' : '#ea3943';
-  ctx.beginPath();
-  data.forEach((v, i) => {
-    const x = (i / (data.length - 1)) * w;
-    const y = h - ((v - min) / range) * (h * 0.8) - h * 0.1;
-    i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+/* ===== live card charts ===== */
+const cardCharts = {};   // symbol -> {chart, series, lines: []}
+const cardKlines = {};   // symbol -> candles cache
+
+function chartInterval() { return state.settings.intervals[0] || '1h'; }
+
+function ensureCardChart(sym, container) {
+  if (cardCharts[sym]) return cardCharts[sym];
+  const chart = LightweightCharts.createChart(container, {
+    autoSize: true,
+    layout: {
+      background: { type:'solid', color:'transparent' },
+      textColor: '#767d96', fontSize: 10,
+      fontFamily: "'Inter', system-ui, sans-serif",
+    },
+    grid: {
+      vertLines: { color:'rgba(255,255,255,.03)' },
+      horzLines: { color:'rgba(255,255,255,.03)' },
+    },
+    rightPriceScale: { borderVisible:false },
+    timeScale: { borderVisible:false, timeVisible:true, secondsVisible:false, rightOffset:3 },
+    crosshair: {
+      mode: LightweightCharts.CrosshairMode.Normal,
+      vertLine: { color:'rgba(139,92,246,.35)', labelBackgroundColor:'#8b5cf6' },
+      horzLine: { color:'rgba(139,92,246,.35)', labelBackgroundColor:'#8b5cf6' },
+    },
   });
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  // gradient fill
-  ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
-  const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, isUp ? 'rgba(22,199,132,0.12)' : 'rgba(234,57,67,0.12)');
-  grad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = grad;
-  ctx.fill();
+  const series = chart.addCandlestickSeries({
+    upColor:'#16c784', downColor:'#ea3943',
+    wickUpColor:'#16c784', wickDownColor:'#ea3943', borderVisible:false,
+  });
+  cardCharts[sym] = { chart, series, lines: [] };
+  return cardCharts[sym];
 }
 
-/* ===== render cards ===== */
-function renderCards() {
-  const grid = $('#grid');
-  grid.innerHTML = '';
-  state.watchlist.forEach(t => {
-    const q = state.quotes[t.symbol];
-    const a = state.analyses[t.symbol] || {status:'idle',results:[],summary:null,progress:0};
-    const isUp = q ? q.change_pct >= 0 : true;
-    const isAnalyzing = a.status === 'running';
-    const queueIdx = state.analysisQueue.indexOf(t.symbol);
+function setCardChartData(sym, rows) {
+  const cc = cardCharts[sym];
+  if (!cc || !rows || !rows.length) return;
+  cc.series.setData(rows);
+  const last = rows[rows.length - 1].close;
+  const precision = last >= 100 ? 2 : last >= 1 ? 4 : 6;
+  cc.series.applyOptions({ priceFormat:{ type:'price', precision, minMove:1/10**precision } });
+  cc.chart.timeScale().setVisibleLogicalRange({ from: rows.length - 60, to: rows.length + 3 });
+  applyTradeLines(sym);
+}
 
-    let card = document.createElement('div');
-    card.className = 'card' + (isAnalyzing ? ' analyzing' : '');
-    card.id = 'card-' + t.symbol;
+async function fetchCardKlines(sym) {
+  const t = state.watchlist.find(x => x.symbol === sym);
+  if (!t) return;
+  try {
+    const r = await fetch(`/api/klines?provider=${t.provider}&symbol=${encodeURIComponent(t.symbol)}&interval=${chartInterval()}`);
+    const j = await r.json();
+    if (!r.ok || !j.candles) return;
+    cardKlines[sym] = j.candles;
+    setCardChartData(sym, j.candles);
+  } catch {}
+}
 
-    // header
-    let html = `<div class="card-head">
+function refreshAllCardKlines() {
+  state.watchlist.forEach(t => fetchCardKlines(t.symbol));
+}
+
+/* entry / stop / take-profit price lines from the trade optimizer */
+function applyTradeLines(sym) {
+  const cc = cardCharts[sym];
+  if (!cc) return;
+  cc.lines.forEach(l => cc.series.removePriceLine(l));
+  cc.lines = [];
+  const trade = state.analyses[sym]?.trade;
+  if (!trade || !trade.tiers || !trade.tiers.length) return;
+  const tier = trade.tiers.find(t => t.name === 'Balanced') || trade.tiers[0];
+  const mk = (price, color, title, style) => cc.lines.push(cc.series.createPriceLine({
+    price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title,
+  }));
+  mk(tier.entry, '#a78bfa', `entry ${tier.direction}`, LightweightCharts.LineStyle.Solid);
+  mk(tier.stop, '#ea3943', 'stop', LightweightCharts.LineStyle.Dashed);
+  tier.targets.forEach((tp, i) => mk(tp.price, '#16c784', `tp${i+1}`, LightweightCharts.LineStyle.Dashed));
+}
+
+/* after an analysis finishes, turn its primary cell into a trade setup */
+async function fetchTrade(symbol, jobId) {
+  const a = state.analyses[symbol];
+  if (!a) return;
+  try {
+    const iv = chartInterval();
+    const h = Math.min(...state.settings.horizons);
+    const r = await fetch('/api/optimize', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ job_id: jobId, interval: iv, horizon: h }),
+    });
+    const j = await r.json();
+    if (r.ok && j.optimizer) {
+      a.trade = j.optimizer;
+      a.tradeCell = `${iv} · ${h} bars`;
+    }
+  } catch {}
+  updateCard(symbol);
+  applyTradeLines(symbol);
+}
+
+/* ===== render cards (persistent DOM — charts survive re-renders) ===== */
+function buildCard(t) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.id = 'card-' + t.symbol;
+  card.dataset.sym = t.symbol;
+  const chartHref = `/?sym=${encodeURIComponent(t.symbol)}&provider=${encodeURIComponent(t.provider)}`
+    + `&name=${encodeURIComponent(t.name)}&klass=${encodeURIComponent(t.klass)}`;
+  card.innerHTML = `<div class="card-head">
       <span class="badge" data-k="${esc(t.klass)}">${esc(t.klass)}</span>
-      <a href="/?sym=${encodeURIComponent(t.symbol)}" style="text-decoration:none;color:inherit" title="Open in chart">
+      <a href="${chartHref}" style="text-decoration:none;color:inherit" title="Open in chart">
         <span class="card-sym">${esc(t.symbol)}</span>
       </a>
       <span class="card-name">· ${esc(t.name)}</span>
     </div>
-    <button class="card-close" onclick="removeTicker('${esc(t.symbol)}')" title="Remove">×</button>`;
+    <button class="card-close" onclick="removeTicker('${esc(t.symbol)}')" title="Remove">×</button>
+    <div class="card-price-row"><span class="card-price" style="color:var(--dim)">—</span></div>
+    <div class="card-chart"></div>
+    <div class="card-trade"></div>
+    <div class="card-analysis" hidden></div>
+    <div class="card-actions"></div>`;
+  $('#grid').appendChild(card);
+  ensureCardChart(t.symbol, card.querySelector('.card-chart'));
+  if (cardKlines[t.symbol]) setCardChartData(t.symbol, cardKlines[t.symbol]);
+  else fetchCardKlines(t.symbol);
+  return card;
+}
 
-    // price row
-    if (q) {
-      const cls = q.change_pct >= 0 ? 'up' : 'down';
-      const arrow = q.change_pct >= 0 ? '▲' : '▼';
-      html += `<div class="card-price-row">
-        <span class="card-price">${fmt(q.price)}</span>
-        <span class="card-chg ${cls}">${signed(q.change_pct)} 24h ${arrow}</span>
-      </div>`;
-    } else {
-      html += `<div class="card-price-row"><span class="card-price" style="color:var(--dim)">—</span></div>`;
+function tradeHTML(a) {
+  if (!a.trade) return '';
+  const T = a.trade;
+  if (!T.tiers || !T.tiers.length) {
+    return `<div class="trade-note">${esc(T.headline || 'No trade setup')}</div>`;
+  }
+  const tier = T.tiers.find(t => t.name === 'Balanced') || T.tiers[0];
+  const dirCls = tier.direction === 'long' ? 'up' : 'down';
+  let h = `<span class="tl dir ${dirCls}">${esc(tier.direction)} ${tier.leverage}×</span>
+    <span class="tl entry">entry <b>${fmt(tier.entry)}</b></span>
+    <span class="tl stop">stop <b>${fmt(tier.stop)}</b></span>`;
+  tier.targets.forEach((tp, i) => { h += `<span class="tl tp">tp${i+1} <b>${fmt(tp.price)}</b></span>`; });
+  if (a.tradeCell) h += `<span class="tl">${esc(a.tradeCell)}</span>`;
+  return h;
+}
+
+function updateCard(sym) {
+  const card = document.getElementById('card-' + sym);
+  if (!card) return;
+  const q = state.quotes[sym];
+  const a = state.analyses[sym] || {status:'idle',results:[],summary:null,progress:0};
+  const queueIdx = state.analysisQueue.indexOf(sym);
+  card.classList.toggle('analyzing', a.status === 'running');
+
+  // price row
+  const priceRow = card.querySelector('.card-price-row');
+  if (q) {
+    const cls = q.change_pct >= 0 ? 'up' : 'down';
+    const arrow = q.change_pct >= 0 ? '▲' : '▼';
+    priceRow.innerHTML = `<span class="card-price">${fmt(q.price)}</span>
+      <span class="card-chg ${cls}">${signed(q.change_pct)} 24h ${arrow}</span>`;
+  }
+
+  // trade setup chips
+  card.querySelector('.card-trade').innerHTML = tradeHTML(a);
+
+  // analysis summary
+  const an = card.querySelector('.card-analysis');
+  if (a.status === 'done' && a.summary) {
+    const S = a.summary;
+    const cls = S.avg_delta_pct >= 0 ? 'up' : 'down';
+    an.innerHTML = `<div>Analysis: <b class="${cls}">${signed(S.avg_delta_pct)}</b> expected</div>
+      <div>${S.bullish} bullish · ${S.bearish} bearish · avg ${signed(S.avg_delta_pct)}</div>`;
+    an.style.color = ''; an.hidden = false;
+  } else if (a.status === 'error') {
+    an.innerHTML = 'Analysis failed';
+    an.style.color = 'var(--down)'; an.hidden = false;
+  } else {
+    an.hidden = true;
+  }
+
+  // actions
+  let html = '';
+  if (a.status === 'running') {
+    html = `<div class="card-progress"><div style="width:${a.progress}%"></div></div>
+      <span class="card-status">${a.progress}%</span>`;
+  } else if (a.status === 'done') {
+    html = `<button class="btn-analyze" onclick="analyzeOne('${esc(sym)}')">Re-analyze</button>`;
+  } else if (a.status === 'error') {
+    html = `<button class="btn-analyze" onclick="analyzeOne('${esc(sym)}')">Retry</button>`;
+  } else if (queueIdx >= 0) {
+    html = `<span class="card-queue">Queued (${queueIdx + 1}${queueIdx === 0 ? 'st' : queueIdx === 1 ? 'nd' : queueIdx === 2 ? 'rd' : 'th'})</span>`;
+  } else {
+    html = `<button class="btn-analyze" onclick="analyzeOne('${esc(sym)}')">Analyze</button>`;
+  }
+  card.querySelector('.card-actions').innerHTML = html;
+}
+
+function renderCards() {
+  const grid = $('#grid');
+  const have = new Set(state.watchlist.map(t => t.symbol));
+  // drop cards (and their charts) for removed tickers
+  [...grid.children].forEach(el => {
+    const sym = el.dataset.sym;
+    if (!have.has(sym)) {
+      if (cardCharts[sym]) { cardCharts[sym].chart.remove(); delete cardCharts[sym]; }
+      delete cardKlines[sym];
+      el.remove();
     }
-
-    // sparkline
-    html += `<div class="sparkline-wrap"><canvas id="spark-${esc(t.symbol)}"></canvas></div>`;
-
-    // analysis results
-    if (a.status === 'done' && a.summary) {
-      const S = a.summary;
-      const cls = S.avg_delta_pct >= 0 ? 'up' : 'down';
-      const bestIv = state.settings.intervals[0] || '1h';
-      const bestH = state.settings.horizons[0] || 24;
-      html += `<div class="card-analysis">
-        <div>Analysis: <b class="${cls}">${signed(S.avg_delta_pct)}</b> expected</div>
-        <div>${S.bullish} bullish · ${S.bearish} bearish · avg ${signed(S.avg_delta_pct)}</div>
-      </div>`;
-    } else if (a.status === 'error') {
-      html += `<div class="card-analysis" style="color:var(--down)">Analysis failed</div>`;
-    }
-
-    // actions
-    html += `<div class="card-actions">`;
-    if (a.status === 'running') {
-      const pct = a.progress;
-      html += `<div class="card-progress"><div style="width:${pct}%"></div></div>
-        <span class="card-status">${pct}%</span>`;
-    } else if (a.status === 'done') {
-      html += `<button class="btn-analyze" onclick="analyzeOne('${esc(t.symbol)}')">Re-analyze</button>`;
-    } else if (a.status === 'error') {
-      html += `<button class="btn-analyze" onclick="analyzeOne('${esc(t.symbol)}')">Retry</button>`;
-    } else if (queueIdx >= 0) {
-      html += `<span class="card-queue">Queued (${queueIdx + 1}${queueIdx === 0 ? 'st' : queueIdx === 1 ? 'nd' : queueIdx === 2 ? 'rd' : 'th'})</span>`;
-    } else {
-      html += `<button class="btn-analyze" onclick="analyzeOne('${esc(t.symbol)}')">Analyze</button>`;
-    }
-    html += `</div>`;
-
-    card.innerHTML = html;
-    grid.appendChild(card);
   });
-
-  // draw sparklines after DOM insertion
-  requestAnimationFrame(() => {
-    state.watchlist.forEach(t => {
-      const q = state.quotes[t.symbol];
-      if (q && q.sparkline && q.sparkline.length >= 2) {
-        const canvas = document.getElementById('spark-' + t.symbol);
-        if (canvas) drawSparkline(canvas, q.sparkline, q.change_pct >= 0);
-      }
-    });
+  state.watchlist.forEach(t => {
+    if (!document.getElementById('card-' + t.symbol)) buildCard(t);
+    updateCard(t.symbol);
   });
 }
 
@@ -590,6 +701,8 @@ async function analyzeOne(symbol) {
   if (a.status === 'running') return;
 
   a.status = 'running'; a.progress = 0; a.results = []; a.summary = null;
+  a.trade = null; a.tradeCell = null;
+  applyTradeLines(symbol);
   state.currentAnalysis = symbol;
   renderCards();
 
@@ -643,6 +756,7 @@ function pollAnalysis(symbol, jobId) {
           a.summary = j.summary;
           a.results = j.results;
           setStatus(`${symbol} analysis complete`);
+          fetchTrade(symbol, jobId);
         }
         state.currentAnalysis = null;
         renderCards();
@@ -739,6 +853,8 @@ if (state.watchlist.length) {
   fetchQuotes();
   state.quoteTimer = setInterval(fetchQuotes, 30000);
 }
+// live card charts: refresh candles every 60s
+setInterval(refreshAllCardKlines, 60000);
 
 // restore auto-refresh
 if (state.settings.autoRefresh > 0) {
