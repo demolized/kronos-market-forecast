@@ -1,0 +1,693 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kronos — Demo Terminal</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* ===== design tokens (matches tracker.html) ===== */
+  :root {
+    --bg:#0a0b10; --panel:#10121a; --border:#1b1e2a; --text:#e8eaf2; --dim:#767d96;
+    --up:#16c784; --down:#ea3943; --accent:#8b5cf6;
+  }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body {
+    background:var(--bg); color:var(--text); min-height:100vh;
+    font:14px/1.45 'Inter',system-ui,-apple-system,sans-serif; -webkit-font-smoothing:antialiased;
+  }
+
+  /* ===== header (identical to tracker) ===== */
+  header {
+    display:flex; align-items:baseline; justify-content:space-between;
+    padding:18px 28px 14px; border-bottom:1px solid var(--border);
+  }
+  .brand { font-size:13px; font-weight:600; letter-spacing:.38em; }
+  .brand em { font-style:normal; color:var(--accent); }
+  .brand span { letter-spacing:.04em; font-weight:400; color:var(--dim); margin-left:14px; }
+  .nav a { color:var(--dim); text-decoration:none; font-size:12px; margin-left:18px; }
+  .nav a:hover { color:var(--text); }
+  .nav a.on { color:var(--accent); }
+
+  /* ===== demo banner ===== */
+  .demo-banner {
+    display:flex; align-items:center; justify-content:center; gap:10px;
+    padding:10px 20px; font-size:12px; font-weight:600; letter-spacing:.12em;
+    text-transform:uppercase; color:var(--text);
+    background:linear-gradient(135deg, rgba(139,92,246,.12) 0%, rgba(139,92,246,.04) 100%);
+    border-bottom:1px solid rgba(139,92,246,.18);
+  }
+  .pulse-dot {
+    width:8px; height:8px; border-radius:50%; background:var(--accent);
+    animation:pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(139,92,246,.5)} 50%{opacity:.6;box-shadow:0 0 0 6px rgba(139,92,246,0)} }
+
+  /* ===== stats bar ===== */
+  .stats-bar { display:flex; flex-wrap:wrap; gap:10px; padding:16px 28px; }
+  .chip {
+    border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-size:12px;
+    color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap;
+  }
+  .chip b { font-weight:600; color:var(--text); }
+  .chip.good b { color:var(--up); } .chip.bad b { color:var(--down); }
+
+  /* ===== main layout ===== */
+  .main { display:flex; gap:18px; padding:0 28px 40px; min-height:calc(100vh - 200px); }
+  .col-left { flex:7; min-width:0; }
+  .col-right { flex:3; min-width:280px; display:flex; flex-direction:column; gap:16px; }
+
+  /* ===== position cards grid ===== */
+  .pos-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(360px,1fr)); gap:16px; }
+
+  .pos-card {
+    background:var(--panel); border:1px solid var(--border); border-radius:14px;
+    padding:16px 18px; position:relative; transition:border-color .25s, opacity .3s, box-shadow .4s;
+  }
+  .pos-card:hover { border-color:rgba(139,92,246,.3); }
+  .pos-card.closed { opacity:.5; pointer-events:auto; }
+  .pos-card.closed:hover { border-color:var(--border); }
+  .pos-card.be-protected { border-left:3px solid var(--up); }
+  .pos-card.stopped-out { border-left:3px solid var(--down); }
+  .pos-card.tp-hit { border-left:3px solid var(--up); }
+  .pos-card.be-flash { box-shadow:0 0 20px rgba(22,199,132,.25); }
+
+  /* card header */
+  .pos-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  .dir-badge {
+    font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:.08em;
+    padding:3px 10px; border-radius:999px; white-space:nowrap;
+  }
+  .dir-badge.long { background:rgba(22,199,132,.15); color:var(--up); border:1px solid rgba(22,199,132,.35); }
+  .dir-badge.short { background:rgba(234,57,67,.15); color:var(--down); border:1px solid rgba(234,57,67,.35); }
+  .pos-sym { font-weight:600; font-size:15px; }
+  .pos-lev { font-size:11px; color:var(--dim); }
+  .pos-close {
+    position:absolute; top:12px; right:14px; background:none; border:none;
+    color:var(--dim); font-size:18px; cursor:pointer; padding:2px 6px; line-height:1; transition:color .15s;
+  }
+  .pos-close:hover { color:var(--down); }
+
+  /* prices */
+  .pos-prices { display:flex; align-items:baseline; gap:14px; margin-bottom:8px; flex-wrap:wrap; }
+  .pos-entry { font-size:12px; color:var(--dim); }
+  .pos-entry b { color:var(--text); font-weight:500; }
+  .pos-current { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+  .pos-pnl { font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .up { color:var(--up); } .down { color:var(--down); }
+
+  /* progress bar */
+  .prog-wrap { margin:10px 0 8px; }
+  .prog-label { font-size:10px; color:var(--dim); margin-bottom:4px; text-transform:uppercase; letter-spacing:.08em; }
+  .prog-bar { height:5px; background:var(--border); border-radius:999px; overflow:hidden; }
+  .prog-fill { height:100%; border-radius:999px; background:linear-gradient(90deg,var(--accent),#a78bfa); transition:width .5s ease; }
+
+  /* stop / targets row */
+  .pos-levels { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; }
+  .lvl {
+    border:1px solid var(--border); border-radius:6px; padding:3px 9px; font-size:11px;
+    color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap;
+  }
+  .lvl b { font-weight:600; }
+  .lvl.stop b { color:var(--down); }
+  .lvl.tp b { color:var(--up); }
+  .lvl.be b { color:var(--up); }
+
+  /* breakeven status */
+  .be-status {
+    font-size:11px; font-weight:500; padding:4px 0; border-radius:6px; margin-bottom:4px;
+  }
+  .be-status.risk { color:#f59e0b; }
+  .be-status.safe { color:var(--up); animation:safeGlow 2s ease-in-out infinite; }
+  @keyframes safeGlow { 0%,100%{text-shadow:none} 50%{text-shadow:0 0 8px rgba(22,199,132,.4)} }
+
+  /* closed card overlay info */
+  .pos-exit { font-size:12px; color:var(--dim); margin-top:6px; }
+  .pos-exit b { font-weight:600; }
+
+  /* ===== empty state ===== */
+  #empty { display:flex; flex-direction:column; align-items:center; justify-content:center;
+    gap:8px; color:var(--dim); font-size:13px; padding:80px 20px; text-align:center; }
+  #empty .big { font-size:15px; color:var(--text); }
+
+  /* ===== right panel cards ===== */
+  .panel-card {
+    background:var(--panel); border:1px solid var(--border); border-radius:14px;
+    padding:16px 18px; transition:border-color .2s;
+  }
+  .panel-title {
+    font-size:10px; text-transform:uppercase; letter-spacing:.14em; color:var(--dim);
+    margin-bottom:12px; font-weight:600;
+  }
+
+  /* form inputs */
+  .form-group { margin-bottom:10px; }
+  .form-group label { display:block; font-size:11px; color:var(--dim); margin-bottom:4px; }
+  .form-group input, .form-group select {
+    width:100%; background:var(--bg); border:1px solid var(--border); color:var(--text);
+    border-radius:999px; padding:8px 14px; font:400 13px 'Inter',sans-serif; outline:none;
+    transition:border-color .2s;
+  }
+  .form-group input:focus, .form-group select:focus { border-color:rgba(139,92,246,.55); }
+  .form-group input::placeholder { color:#4d5469; }
+  .form-group select { cursor:pointer; appearance:none;
+    background-image:url("data:image/svg+xml,%3Csvg width='10' height='6' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23767d96'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:right 14px center;
+  }
+
+  /* direction toggle */
+  .dir-toggle { display:flex; border:1px solid var(--border); border-radius:999px; overflow:hidden; }
+  .dir-toggle button {
+    flex:1; padding:7px 0; font:600 12px 'Inter',sans-serif; border:none;
+    cursor:pointer; transition:all .15s; background:transparent; color:var(--dim);
+  }
+  .dir-toggle button.active-long { background:rgba(22,199,132,.15); color:var(--up); }
+  .dir-toggle button.active-short { background:rgba(234,57,67,.15); color:var(--down); }
+
+  /* R:R display */
+  .rr-display {
+    display:flex; align-items:center; justify-content:center; gap:8px;
+    padding:8px; border-radius:10px; font-size:13px; font-weight:600;
+    margin:10px 0; border:1px solid var(--border); transition:all .3s;
+  }
+  .rr-display.valid { border-color:rgba(22,199,132,.4); color:var(--up); background:rgba(22,199,132,.06); }
+  .rr-display.invalid { border-color:rgba(234,57,67,.4); color:var(--down); background:rgba(234,57,67,.06); }
+  .rr-display.neutral { color:var(--dim); }
+
+  /* form row (two cols) */
+  .form-row { display:flex; gap:10px; }
+  .form-row .form-group { flex:1; }
+
+  /* buttons */
+  .btn-exec {
+    width:100%; padding:10px; border:none; border-radius:999px; font:600 13px 'Inter',sans-serif;
+    cursor:pointer; transition:all .2s; background:var(--accent); color:#fff;
+  }
+  .btn-exec:hover:not(:disabled) { background:#7c4ddb; }
+  .btn-exec:disabled { opacity:.35; cursor:default; }
+
+  .btn-danger {
+    width:100%; padding:10px; border:1px solid var(--down); border-radius:999px;
+    font:600 13px 'Inter',sans-serif; cursor:pointer; transition:all .2s;
+    background:rgba(234,57,67,.1); color:var(--down);
+  }
+  .btn-danger:hover { background:rgba(234,57,67,.25); }
+
+  .btn-dim {
+    padding:6px 14px; border:1px solid var(--border); border-radius:999px;
+    font:500 11px 'Inter',sans-serif; cursor:pointer; background:transparent;
+    color:var(--dim); transition:all .15s; margin-top:8px;
+  }
+  .btn-dim:hover { border-color:#2b3044; color:var(--text); }
+
+  /* ===== event log ===== */
+  .log-list {
+    max-height:260px; overflow-y:auto; font-size:12px; scrollbar-width:thin;
+    scrollbar-color:var(--border) transparent;
+  }
+  .log-list::-webkit-scrollbar { width:4px; }
+  .log-list::-webkit-scrollbar-track { background:transparent; }
+  .log-list::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+  .log-entry {
+    display:flex; gap:8px; padding:5px 0; border-bottom:1px solid rgba(27,30,42,.5);
+    align-items:flex-start; line-height:1.4;
+  }
+  .log-time { font-family:'Cascadia Code','Fira Code',monospace; font-size:10px; color:#4d5469; white-space:nowrap; min-width:52px; }
+  .log-icon { font-size:12px; min-width:16px; text-align:center; }
+  .log-msg { color:var(--dim); flex:1; word-break:break-word; }
+  .log-msg.open-ev { color:var(--up); }
+  .log-msg.close-ev { color:var(--down); }
+  .log-msg.be-ev { color:#f59e0b; }
+  .log-msg.tp-ev { color:var(--up); }
+  .log-msg.sys-ev { color:var(--accent); }
+
+  /* ===== footer ===== */
+  footer {
+    display:flex; justify-content:space-between; padding:10px 28px 14px;
+    font-size:11px; color:var(--dim);
+  }
+
+  /* ===== responsive ===== */
+  @media (max-width:860px) {
+    .main { flex-direction:column; }
+    .col-right { min-width:100%; }
+    .pos-grid { grid-template-columns:1fr; }
+    header { padding:14px 16px 10px; }
+    .stats-bar, .main { padding-left:16px; padding-right:16px; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ===== HEADER ===== -->
+<header>
+  <div class="brand">KRONOS<em>.</em><span>demo terminal</span></div>
+  <div class="nav">
+    <a href="/">Chart</a>
+    <a href="/analyzer">Analyzer</a>
+    <a href="/tracker">Tracker</a>
+    <a href="/terminal" class="on">Terminal</a>
+  </div>
+</header>
+
+<!-- ===== DEMO BANNER ===== -->
+<div class="demo-banner">
+  <span class="pulse-dot"></span>
+  DEMO TERMINAL · Paper Trading · No Real Orders
+</div>
+
+<!-- ===== STATS BAR ===== -->
+<div class="stats-bar" id="statsBar">
+  <div class="chip">positions <b id="stTotal">0</b></div>
+  <div class="chip" id="stPnlChip">open P&L <b id="stPnl">0.00%</b></div>
+  <div class="chip">breakeven <b id="stBE">0</b> 🛡️</div>
+  <div class="chip good">wins <b id="stWins">0</b></div>
+  <div class="chip bad">losses <b id="stLosses">0</b></div>
+</div>
+
+<!-- ===== MAIN CONTENT ===== -->
+<div class="main">
+  <!-- LEFT: Positions -->
+  <div class="col-left">
+    <div class="pos-grid" id="posGrid"></div>
+    <div id="empty">
+      <div class="big">No demo positions</div>
+      <div>Use the form or send a webhook to open a trade</div>
+    </div>
+  </div>
+
+  <!-- RIGHT: Controls -->
+  <div class="col-right">
+    <!-- New Trade Form -->
+    <div class="panel-card">
+      <div class="panel-title">Execute Trade</div>
+      <form id="tradeForm" autocomplete="off" onsubmit="return executeTrade(event)">
+        <div class="form-group">
+          <label>Symbol</label>
+          <input type="text" id="fSym" placeholder="BTC/USDT, ETH/USDT…" required spellcheck="false">
+        </div>
+        <div class="form-group">
+          <label>Provider</label>
+          <select id="fProvider">
+            <option value="binance">Binance</option>
+            <option value="yahoo">Yahoo Finance</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Direction</label>
+          <div class="dir-toggle" id="dirToggle">
+            <button type="button" class="active-long" onclick="setDir('long')">Long ↑</button>
+            <button type="button" onclick="setDir('short')">Short ↓</button>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Entry Price</label>
+            <input type="number" id="fEntry" step="any" placeholder="0.00" required>
+          </div>
+          <div class="form-group">
+            <label>Stop Loss</label>
+            <input type="number" id="fStop" step="any" placeholder="0.00" required>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>TP1 Price</label>
+            <input type="number" id="fTP1" step="any" placeholder="0.00" required>
+          </div>
+          <div class="form-group">
+            <label>TP2 Price <span style="color:#4d5469">(opt)</span></label>
+            <input type="number" id="fTP2" step="any" placeholder="—">
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label>Leverage</label>
+            <input type="number" id="fLev" value="1" min="1" max="125" step="1" required>
+          </div>
+          <div class="form-group">
+            <label>Quantity</label>
+            <input type="number" id="fQty" step="any" placeholder="1.0" required>
+          </div>
+        </div>
+        <!-- R:R display -->
+        <div class="rr-display neutral" id="rrDisplay">R:R — enter prices</div>
+        <button type="submit" class="btn-exec" id="btnExec" disabled>Execute Trade</button>
+      </form>
+    </div>
+
+    <!-- Event Log -->
+    <div class="panel-card" style="flex:1">
+      <div class="panel-title">Event Log</div>
+      <div class="log-list" id="logList">
+        <div style="color:var(--dim);font-size:12px;padding:12px 0;text-align:center">Waiting for events…</div>
+      </div>
+    </div>
+
+    <!-- Emergency Controls -->
+    <div class="panel-card">
+      <div class="panel-title">Emergency</div>
+      <button class="btn-danger" onclick="liquidateAll()">🔥 EMERGENCY LIQUIDATION</button>
+      <button class="btn-dim" onclick="clearClosed()">Clear Closed Positions</button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <span id="status">connecting to demo engine…</span>
+  <span>paper trading demo · not financial advice</span>
+</footer>
+
+<script>
+/* ===================================================================
+   Kronos Demo Terminal — Client-side logic
+   Polls /api/demo/positions, manages trades, renders position cards
+   =================================================================== */
+
+const $ = s => document.querySelector(s);
+const $$ = s => document.querySelectorAll(s);
+const fmt = p => p >= 1000 ? p.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+             : p >= 1    ? p.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4})
+             : Number(Number(p).toPrecision(4)).toString();
+const signed = v => `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}%`;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ===== state ===== */
+let positions = {};
+let stats = { total:0, open:0, closed:0, breakeven_count:0, open_pnl:0, total_pnl:0, wins:0, losses:0 };
+let logEntries = [];
+let formDir = 'long';
+let prevBEState = {};   // track breakeven transitions for flash animation
+let pollTimer = null;
+
+/* ===== direction toggle ===== */
+function setDir(dir) {
+  formDir = dir;
+  const btns = $('#dirToggle').querySelectorAll('button');
+  btns[0].className = dir === 'long' ? 'active-long' : '';
+  btns[1].className = dir === 'short' ? 'active-short' : '';
+  calcRR();
+}
+
+/* ===== live R:R calculation ===== */
+['fEntry','fStop','fTP1'].forEach(id => {
+  document.getElementById(id).addEventListener('input', calcRR);
+});
+
+function calcRR() {
+  const entry = parseFloat($('#fEntry').value);
+  const stop  = parseFloat($('#fStop').value);
+  const tp1   = parseFloat($('#fTP1').value);
+  const display = $('#rrDisplay');
+  const btn = $('#btnExec');
+
+  if (!entry || !stop || !tp1 || entry === stop) {
+    display.className = 'rr-display neutral';
+    display.textContent = 'R:R — enter prices';
+    btn.disabled = true;
+    return;
+  }
+
+  const risk   = Math.abs(entry - stop);
+  const reward = Math.abs(tp1 - entry);
+  const rr     = reward / risk;
+
+  if (rr >= 2) {
+    display.className = 'rr-display valid';
+    display.innerHTML = `✓ R:R <b>${rr.toFixed(2)}:1</b>`;
+    btn.disabled = false;
+  } else {
+    display.className = 'rr-display invalid';
+    display.innerHTML = `⚠ R:R <b>${rr.toFixed(2)}:1</b> — minimum 2:1 required`;
+    btn.disabled = true;
+  }
+}
+
+/* ===== execute trade ===== */
+async function executeTrade(e) {
+  e.preventDefault();
+  const btn = $('#btnExec');
+  btn.disabled = true;
+  btn.textContent = 'Submitting…';
+
+  const targets = [{ price: parseFloat($('#fTP1').value) }];
+  const tp2 = parseFloat($('#fTP2').value);
+  if (tp2) targets.push({ price: tp2 });
+
+  const body = {
+    symbol:   $('#fSym').value.trim(),
+    provider: $('#fProvider').value,
+    direction: formDir,
+    entry:    parseFloat($('#fEntry').value),
+    stop:     parseFloat($('#fStop').value),
+    targets,
+    leverage: parseInt($('#fLev').value) || 1,
+    qty:      parseFloat($('#fQty').value),
+  };
+
+  try {
+    const r = await fetch('/api/demo/execute', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) { const j = await r.json(); throw new Error(j.error || r.statusText); }
+    $('#tradeForm').reset();
+    setDir('long');
+    calcRR();
+    setStatus('trade executed');
+    poll(); // immediate refresh
+  } catch (err) {
+    setStatus(`error: ${err.message}`, true);
+  }
+  btn.textContent = 'Execute Trade';
+  // btn stays disabled until R:R recalculated
+}
+
+/* ===== close single position ===== */
+async function closePos(id) {
+  try {
+    await fetch(`/api/demo/close/${id}`, { method: 'POST' });
+    poll();
+  } catch {}
+}
+
+/* ===== emergency liquidation ===== */
+async function liquidateAll() {
+  if (!confirm('⚠️ EMERGENCY LIQUIDATION\n\nThis will close ALL open demo positions immediately.\n\nProceed?')) return;
+  try {
+    await fetch('/api/demo/liquidate', { method: 'POST' });
+    poll();
+  } catch {}
+}
+
+/* ===== clear closed positions (client-side hide) ===== */
+function clearClosed() {
+  document.querySelectorAll('.pos-card.closed').forEach(el => el.remove());
+}
+
+/* ===== status bar ===== */
+function setStatus(msg, err = false) {
+  const el = $('#status');
+  el.textContent = msg;
+  el.style.color = err ? 'var(--down)' : '';
+}
+
+/* ===== polling ===== */
+async function poll() {
+  try {
+    const r = await fetch('/api/demo/positions');
+    if (!r.ok) throw new Error(r.statusText);
+    const data = await r.json();
+    positions = data.positions || {};
+    stats = data.stats || stats;
+    if (data.log) logEntries = data.log;
+    renderStats();
+    renderPositions();
+    renderLog();
+    setStatus(`live · ${stats.open} open · updated ${new Date().toLocaleTimeString()}`);
+  } catch (err) {
+    setStatus(`poll error: ${err.message}`, true);
+  }
+}
+
+/* ===== render stats chips ===== */
+function renderStats() {
+  $('#stTotal').textContent = stats.total;
+  const pnl = $('#stPnl');
+  pnl.textContent = signed(stats.open_pnl);
+  pnl.className = stats.open_pnl >= 0 ? 'up' : 'down';
+  $('#stPnlChip').className = stats.open_pnl >= 0 ? 'chip good' : 'chip bad';
+  $('#stBE').textContent = stats.breakeven_count;
+  $('#stWins').textContent = stats.wins;
+  $('#stLosses').textContent = stats.losses;
+}
+
+/* ===== render position cards ===== */
+function renderPositions() {
+  const grid = $('#posGrid');
+  const empty = $('#empty');
+  const ids = Object.keys(positions);
+
+  if (!ids.length) {
+    grid.innerHTML = '';
+    empty.style.display = 'flex';
+    return;
+  }
+  empty.style.display = 'none';
+
+  // Sort: open first, then closed
+  ids.sort((a, b) => {
+    const pa = positions[a], pb = positions[b];
+    if (pa.status === 'open' && pb.status !== 'open') return -1;
+    if (pa.status !== 'open' && pb.status === 'open') return 1;
+    return 0;
+  });
+
+  grid.innerHTML = ids.map(id => buildCard(positions[id])).join('');
+
+  // Detect breakeven transitions and flash
+  ids.forEach(id => {
+    const p = positions[id];
+    if (p.breakeven_triggered && !prevBEState[id]) {
+      const el = document.querySelector(`[data-pid="${id}"]`);
+      if (el) {
+        el.classList.add('be-flash');
+        setTimeout(() => el.classList.remove('be-flash'), 1200);
+      }
+    }
+    prevBEState[id] = p.breakeven_triggered || false;
+  });
+}
+
+function buildCard(p) {
+  const isOpen = p.status === 'open';
+  const isLong = p.direction === 'long';
+  const pnl = p.pnl_pct || 0;
+  const levPnl = p.pnl_leveraged_pct || 0;
+  const pnlCls = pnl >= 0 ? 'up' : 'down';
+
+  // Card classes
+  let cls = 'pos-card';
+  if (!isOpen) cls += ' closed';
+  if (p.breakeven_triggered && isOpen) cls += ' be-protected';
+  if (!isOpen && p.exit_reason === 'stopped_out') cls += ' stopped-out';
+  if (!isOpen && (p.exit_reason === 'tp1_hit' || p.exit_reason === 'tp2_hit')) cls += ' tp-hit';
+
+  // Progress toward TP1
+  let progPct = 0;
+  if (p.targets && p.targets.length && isOpen) {
+    const tp1 = p.targets[0].price;
+    const range = Math.abs(tp1 - p.entry);
+    const moved = Math.abs((p.current_price || p.entry) - p.entry);
+    progPct = range > 0 ? Math.min(100, Math.max(0, (moved / range) * 100)) : 0;
+    // If price moved against us, keep at 0
+    if (isLong && (p.current_price || p.entry) < p.entry) progPct = 0;
+    if (!isLong && (p.current_price || p.entry) > p.entry) progPct = 0;
+  }
+
+  // Stop loss display (original → breakeven)
+  let stopDisplay = fmt(p.stop);
+  if (p.breakeven_triggered) {
+    stopDisplay = `<s style="color:#4d5469">${fmt(p.stop)}</s> → <b class="be">${fmt(p.entry)}</b> 🛡️`;
+  }
+
+  // Targets HTML
+  let targetsHTML = '';
+  if (p.targets) {
+    p.targets.forEach((t, i) => {
+      const rr = t.rr ? ` (${Number(t.rr).toFixed(1)}:1)` : '';
+      targetsHTML += `<span class="lvl tp">TP${i + 1} <b>${fmt(t.price)}</b>${rr}</span>`;
+    });
+  }
+
+  // Breakeven status
+  let beHTML = '';
+  if (isOpen) {
+    beHTML = p.breakeven_triggered
+      ? `<div class="be-status safe">Breakeven Protected 🛡️</div>`
+      : `<div class="be-status risk">Under Market Risk ⚠️</div>`;
+  }
+
+  // Closed card extra info
+  let exitHTML = '';
+  if (!isOpen) {
+    const exitLabel = p.exit_reason === 'stopped_out' ? '🔴 Stopped Out'
+      : p.exit_reason === 'tp1_hit' ? '🟢 TP1 Hit'
+      : p.exit_reason === 'tp2_hit' ? '🟢 TP2 Hit'
+      : p.exit_reason === 'liquidated' ? '🔥 Liquidated'
+      : '⬜ Manual Close';
+    exitHTML = `<div class="pos-exit">
+      <b>${exitLabel}</b> · Exit <b>${p.exit_price ? fmt(p.exit_price) : '—'}</b>
+      · Final P&L <b class="${pnlCls}">${signed(levPnl)}</b>
+      ${p.exit_time ? ' · ' + new Date(p.exit_time).toLocaleTimeString() : ''}
+    </div>`;
+  }
+
+  return `<div class="${cls}" data-pid="${p.id}">
+    <div class="pos-head">
+      <span class="dir-badge ${isLong ? 'long' : 'short'}">${p.direction} ${p.leverage || 1}×</span>
+      <span class="pos-sym">${esc(p.symbol)}</span>
+      ${p.name ? `<span class="pos-lev">${esc(p.name)}</span>` : ''}
+    </div>
+    ${isOpen ? `<button class="pos-close" onclick="closePos('${esc(p.id)}')" title="Close position">×</button>` : ''}
+    <div class="pos-prices">
+      <span class="pos-entry">Entry <b>${fmt(p.entry)}</b></span>
+      ${isOpen ? `<span class="pos-current ${pnlCls}">${p.current_price ? fmt(p.current_price) : '—'}</span>` : ''}
+      <span class="pos-pnl ${pnlCls}">${signed(pnl)} <small style="opacity:.7">(${signed(levPnl)} lev)</small></span>
+    </div>
+    ${isOpen ? `<div class="prog-wrap">
+      <div class="prog-label">progress to TP1</div>
+      <div class="prog-bar"><div class="prog-fill" style="width:${progPct}%"></div></div>
+    </div>` : ''}
+    <div class="pos-levels">
+      <span class="lvl stop">Stop ${stopDisplay}</span>
+      ${targetsHTML}
+    </div>
+    ${beHTML}
+    ${exitHTML}
+  </div>`;
+}
+
+/* ===== render event log ===== */
+const EVENT_ICONS = {
+  open: '📈', close: '📉', breakeven: '🛡️', tp_hit: '🎯',
+  stopped: '🔴', liquidate: '🔥', system: '⚙️', webhook: '🔗',
+};
+const EVENT_CLASS = {
+  open: 'open-ev', close: 'close-ev', breakeven: 'be-ev',
+  tp_hit: 'tp-ev', stopped: 'close-ev', liquidate: 'close-ev',
+  system: 'sys-ev', webhook: 'sys-ev',
+};
+
+function renderLog() {
+  const list = $('#logList');
+  if (!logEntries.length) {
+    list.innerHTML = '<div style="color:var(--dim);font-size:12px;padding:12px 0;text-align:center">Waiting for events…</div>';
+    return;
+  }
+
+  const last20 = logEntries.slice(-20);
+  list.innerHTML = last20.map(e => {
+    const t = e.time ? new Date(e.time).toLocaleTimeString('en-US', { hour12: false, hour:'2-digit', minute:'2-digit', second:'2-digit' }) : '—';
+    const icon = EVENT_ICONS[e.event] || '📋';
+    const cls = EVENT_CLASS[e.event] || '';
+    return `<div class="log-entry">
+      <span class="log-time">${t}</span>
+      <span class="log-icon">${icon}</span>
+      <span class="log-msg ${cls}">${esc(e.message || e.event)}</span>
+    </div>`;
+  }).join('');
+
+  // Auto-scroll to bottom
+  list.scrollTop = list.scrollHeight;
+}
+
+/* ===== init ===== */
+(async function init() {
+  await poll();
+  pollTimer = setInterval(poll, 3000);
+})();
+</script>
+</body>
+</html>

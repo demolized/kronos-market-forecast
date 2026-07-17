@@ -945,6 +945,259 @@ def _render_report(p: dict) -> str:
     )
 
 
+# --------------------------------------------------------------------------
+# Demo Trading Terminal: simulated 2:1 R:R execution with breakeven tracking
+# --------------------------------------------------------------------------
+_demo_positions: dict = {}  # id -> position dict
+_demo_lock = threading.Lock()
+_demo_log: list = []  # event log (max 100 entries)
+_demo_id = 0
+
+
+def _next_demo_id():
+    global _demo_id
+    _demo_id += 1
+    return f"DT-{_demo_id:04d}"
+
+
+def _demo_log_event(event_type, pos_id, message):
+    _demo_log.append({
+        "time": datetime.datetime.now().isoformat(timespec="seconds"),
+        "event": event_type,
+        "pos_id": pos_id,
+        "message": message,
+    })
+    while len(_demo_log) > 100:
+        _demo_log.pop(0)
+
+
+def _close_demo_position(pid, exit_price, reason):
+    with _demo_lock:
+        pos = _demo_positions.get(pid)
+        if not pos or pos["status"] != "open":
+            return
+        pos["status"] = "closed"
+        pos["exit_price"] = exit_price
+        pos["exit_reason"] = reason
+        pos["exit_time"] = datetime.datetime.now().isoformat(timespec="seconds")
+        entry = pos["entry"]
+        if pos["direction"] == "long":
+            pnl_pct = (exit_price / entry - 1) * 100
+        else:
+            pnl_pct = (1 - exit_price / entry) * 100
+        pos["pnl_pct"] = pnl_pct
+        pos["pnl_leveraged_pct"] = pnl_pct * pos.get("leverage", 1)
+        emoji = "\u2705" if pnl_pct > 0 else "\u274c"
+        _demo_log_event(reason, pid,
+            f"{emoji} {pos['symbol']} closed ({reason}): {pnl_pct:+.2f}% @ ${exit_price:.2f}")
+
+
+def _demo_breakeven_loop():
+    """Background thread: moves stop to breakeven at +1% profit, auto-closes at stop/TP."""
+    while True:
+        try:
+            with _demo_lock:
+                open_ids = [pid for pid, p in _demo_positions.items()
+                            if p["status"] == "open"]
+            for pid in open_ids:
+                with _demo_lock:
+                    pos = _demo_positions.get(pid)
+                    if not pos or pos["status"] != "open":
+                        continue
+                    provider = pos["provider"]
+                    symbol = pos["symbol"]
+                    entry = pos["entry"]
+                    stop = pos["stop"]
+                    direction = pos["direction"]
+                    be_done = pos["breakeven_triggered"]
+                    targets = pos.get("targets", [])
+                try:
+                    df = fetch(provider, symbol, "1m", limit=3)
+                    if len(df) < 1:
+                        continue
+                    price = float(df["close"].iloc[-1])
+                except Exception:
+                    continue
+                # Update current price
+                with _demo_lock:
+                    if _demo_positions.get(pid):
+                        _demo_positions[pid]["current_price"] = price
+                # Breakeven check at +1%
+                if not be_done:
+                    reached = False
+                    if direction == "long" and price >= entry * 1.01:
+                        reached = True
+                    elif direction == "short" and price <= entry * 0.99:
+                        reached = True
+                    if reached:
+                        with _demo_lock:
+                            p = _demo_positions.get(pid)
+                            if p and p["status"] == "open":
+                                old_stop = p["stop"]
+                                p["breakeven_triggered"] = True
+                                p["original_stop"] = old_stop
+                                p["stop"] = entry
+                                stop = entry  # update local var
+                                _demo_log_event("breakeven", pid,
+                                    f"\U0001f6e1\ufe0f {symbol} stop \u2192 breakeven: ${old_stop:.2f} \u2192 ${entry:.2f}")
+                # Stop-out / TP check
+                last_tp = targets[-1]["price"] if targets else None
+                if direction == "long":
+                    if price <= stop:
+                        _close_demo_position(pid, price, "stopped")
+                    elif last_tp and price >= last_tp:
+                        _close_demo_position(pid, price, "tp_hit")
+                else:
+                    if price >= stop:
+                        _close_demo_position(pid, price, "stopped")
+                    elif last_tp and price <= last_tp:
+                        _close_demo_position(pid, price, "tp_hit")
+        except Exception:
+            pass
+        time.sleep(3)
+
+
+threading.Thread(target=_demo_breakeven_loop, daemon=True).start()
+
+
+@app.route("/terminal")
+def terminal_page():
+    return send_file(Path(__file__).resolve().parent / "terminal.html")
+
+
+@app.route("/api/demo/positions")
+def api_demo_positions():
+    with _demo_lock:
+        positions = {pid: dict(p) for pid, p in _demo_positions.items()}
+        log = list(_demo_log[-20:])
+    # live P&L for open positions (price already updated by breakeven loop)
+    for pid, pos in positions.items():
+        if pos["status"] == "open":
+            price = pos.get("current_price", pos["entry"])
+            entry = pos["entry"]
+            if pos["direction"] == "long":
+                pos["pnl_pct"] = (price / entry - 1) * 100
+            else:
+                pos["pnl_pct"] = (1 - price / entry) * 100
+            pos["pnl_leveraged_pct"] = pos["pnl_pct"] * pos.get("leverage", 1)
+    all_pos = list(positions.values())
+    open_pos = [p for p in all_pos if p["status"] == "open"]
+    closed_pos = [p for p in all_pos if p["status"] == "closed"]
+    stats = {
+        "total": len(all_pos), "open": len(open_pos), "closed": len(closed_pos),
+        "breakeven_count": sum(1 for p in all_pos if p.get("breakeven_triggered")),
+        "open_pnl": round(sum(p.get("pnl_pct", 0) for p in open_pos), 4),
+        "total_pnl": round(sum(p.get("pnl_pct", 0) for p in closed_pos), 4),
+        "wins": sum(1 for p in closed_pos if p.get("pnl_pct", 0) > 0),
+        "losses": sum(1 for p in closed_pos if p.get("pnl_pct", 0) <= 0),
+    }
+    return jsonify({"positions": positions, "stats": stats, "log": log})
+
+
+@app.route("/api/demo/execute", methods=["POST"])
+def api_demo_execute():
+    body = request.get_json(force=True)
+    symbol = str(body.get("symbol", "")).strip()
+    provider = str(body.get("provider", "binance"))
+    direction = str(body.get("direction", "long")).lower()
+    entry = float(body.get("entry", 0))
+    stop = float(body.get("stop", 0))
+    targets = body.get("targets", [])  # [{price, rr}, ...]
+    leverage = float(body.get("leverage", 1))
+    qty = float(body.get("qty", 1))
+    name = body.get("name", symbol)
+    if not symbol or not entry or not stop:
+        return jsonify({"error": "symbol, entry, and stop are required"}), 400
+    if direction not in ("long", "short"):
+        return jsonify({"error": "direction must be long or short"}), 400
+    stop_dist = abs(entry - stop)
+    if stop_dist == 0:
+        return jsonify({"error": "stop cannot equal entry"}), 400
+    for tp in targets:
+        tp_dist = abs(float(tp["price"]) - entry)
+        rr = tp_dist / stop_dist
+        if rr < 1.95:  # tiny tolerance for float math
+            return jsonify({"error": f"TP ${tp['price']} R:R is {rr:.1f}:1, need \u22652:1"}), 400
+    pid = _next_demo_id()
+    pos = {
+        "id": pid, "symbol": symbol, "provider": provider, "name": name,
+        "direction": direction, "entry": entry, "stop": stop,
+        "targets": [{"price": float(t["price"]), "rr": float(t.get("rr", 0))} for t in targets],
+        "leverage": leverage, "qty": qty,
+        "status": "open", "breakeven_triggered": False,
+        "open_time": datetime.datetime.now().isoformat(timespec="seconds"),
+        "current_price": entry, "pnl_pct": 0.0, "pnl_leveraged_pct": 0.0,
+    }
+    with _demo_lock:
+        _demo_positions[pid] = pos
+        _demo_log_event("execute", pid,
+            f"\U0001f4ca Opened {direction.upper()} {symbol} @ ${entry:,.2f} | SL ${stop:,.2f} | {leverage}\u00d7")
+    return jsonify({"position_id": pid, "position": pos})
+
+
+@app.route("/api/demo/close/<pid>", methods=["POST"])
+def api_demo_close(pid):
+    with _demo_lock:
+        pos = _demo_positions.get(pid)
+    if not pos:
+        return jsonify({"error": "unknown position"}), 404
+    if pos["status"] != "open":
+        return jsonify({"error": "already closed"}), 400
+    price = pos.get("current_price", pos["entry"])
+    _close_demo_position(pid, price, "manual")
+    return jsonify({"status": "closed", "exit_price": price})
+
+
+@app.route("/api/demo/liquidate", methods=["POST"])
+def api_demo_liquidate():
+    with _demo_lock:
+        open_ids = [pid for pid, p in _demo_positions.items() if p["status"] == "open"]
+    for pid in open_ids:
+        with _demo_lock:
+            pos = _demo_positions.get(pid)
+        if pos:
+            price = pos.get("current_price", pos["entry"])
+            _close_demo_position(pid, price, "liquidated")
+    with _demo_lock:
+        _demo_log_event("liquidate", "ALL", f"\U0001f525 Emergency liquidation: {len(open_ids)} position(s) closed")
+    return jsonify({"status": "done", "closed": len(open_ids)})
+
+
+@app.route("/webhook", methods=["POST"])
+def api_webhook():
+    data = request.get_json(force=True)
+    expected = os.getenv("WEBHOOK_SECRET", "")
+    if expected and data.get("secret") != expected:
+        return jsonify({"status": "unauthorized"}), 401
+    with _demo_lock:
+        _demo_log_event("webhook", None,
+            f"\U0001f4e1 Webhook: {data.get('strategy', '?')} {data.get('ticker', '?')}")
+    strategy = str(data.get("strategy", "")).lower()
+    ticker = str(data.get("ticker", ""))
+    entry = float(data.get("entry", 0))
+    stop = float(data.get("stop", 0))
+    tp = float(data.get("take_profit", 0))
+    if strategy in ("long", "short") and entry and stop and tp:
+        stop_dist = abs(entry - stop)
+        rr = abs(tp - entry) / stop_dist if stop_dist else 0
+        if rr >= 1.95:
+            pid = _next_demo_id()
+            with _demo_lock:
+                _demo_positions[pid] = {
+                    "id": pid, "symbol": ticker, "provider": data.get("provider", "binance"),
+                    "name": ticker, "direction": strategy, "entry": entry, "stop": stop,
+                    "targets": [{"price": tp, "rr": round(rr, 2)}],
+                    "leverage": float(data.get("leverage", 1)), "qty": float(data.get("qty", 1)),
+                    "status": "open", "breakeven_triggered": False,
+                    "open_time": datetime.datetime.now().isoformat(timespec="seconds"),
+                    "current_price": entry, "pnl_pct": 0.0, "pnl_leveraged_pct": 0.0,
+                }
+                _demo_log_event("execute", pid,
+                    f"\U0001f4ca Webhook \u2192 {strategy.upper()} {ticker} @ ${entry:,.2f}")
+            return jsonify({"status": "executed", "position_id": pid})
+    return jsonify({"status": "logged"})
+
+
 if __name__ == "__main__":
     # Local default 127.0.0.1:8765; hosts like Hugging Face Spaces set HOST/PORT.
     host = os.environ.get("HOST", "127.0.0.1")
@@ -952,4 +1205,5 @@ if __name__ == "__main__":
     print(f"Kronos forecast UI -> http://{host}:{port}")
     print(f"Portfolio analyzer -> http://{host}:{port}/analyzer")
     print(f"Portfolio tracker  -> http://{host}:{port}/tracker")
+    print(f"Demo terminal     -> http://{host}:{port}/terminal")
     app.run(host=host, port=port, debug=False, threaded=True)
