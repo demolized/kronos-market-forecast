@@ -209,7 +209,7 @@
 
 <script>
 /* ===== constants & state ===== */
-const ALL_INTERVALS = ['1m','5m','1h','4h','1d'];
+const ALL_INTERVALS = ['1m','5m','15m','1h','4h','1d'];
 const ALL_HORIZONS  = [12, 24, 48];
 const ALL_MODELS    = ['small','base'];
 const REFRESH_OPTS  = [
@@ -588,7 +588,10 @@ function tradeHTML(a) {
   let h = `<span class="tl dir ${dirCls}">${esc(tier.direction)} ${tier.leverage}×</span>
     <span class="tl entry">entry <b>${fmt(tier.entry)}</b></span>
     <span class="tl stop">stop <b>${fmt(tier.stop)}</b></span>`;
-  tier.targets.forEach((tp, i) => { h += `<span class="tl tp">tp${i+1} <b>${fmt(tp.price)}</b></span>`; });
+  tier.targets.forEach((tp, i) => {
+    const rr = tp.rr ? ` (${tp.rr.toFixed(1)}:1)` : '';
+    h += `<span class="tl tp">tp${i+1} <b>${fmt(tp.price)}</b>${rr}</span>`;
+  });
   if (a.tradeCell) h += `<span class="tl">${esc(a.tradeCell)}</span>`;
   return h;
 }

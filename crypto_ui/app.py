@@ -835,20 +835,46 @@ def _optimize_trade(sig: dict) -> dict:
         liq_dist = (100.0 / lev) * (1 - MAINT_MARGIN)
         liq = adverse_price(entry, liq_dist)
 
+        # ---- targets: enforce minimum 2:1 reward-to-risk ratio ----
+        min_rr = 2.0  # hard floor — no target below 2:1
         if t["name"] == "Conservative":
-            tps_pct = [0.7 * edge, edge]
+            rr_goals = [min_rr, 3.0]          # 2:1  /  3:1
         elif t["name"] == "Balanced":
-            tps_pct = [edge, favorable]
+            rr_goals = [2.5, 3.5]             # 2.5:1 / 3.5:1
         else:
-            tps_pct = [favorable, favorable * 1.4]
+            rr_goals = [3.0, 4.0]             # 3:1  /  4:1
+
+        # candidate targets from the forecast move
+        if t["name"] == "Conservative":
+            tps_pct_raw = [0.7 * edge, edge]
+        elif t["name"] == "Balanced":
+            tps_pct_raw = [edge, favorable]
+        else:
+            tps_pct_raw = [favorable, favorable * 1.4]
+
         targets = []
-        for tp in tps_pct:
+        for idx_tp, tp_raw in enumerate(tps_pct_raw):
             # target prices are forecast levels (anchored to last_close); R:R is
             # measured from the actual entry, which may carry a small pullback.
-            tp_from_entry = (last * (1 + tp / 100) / entry - 1) * 100 if long else (1 - last * (1 - tp / 100) / entry) * 100
+            tp_from_entry_raw = (last * (1 + tp_raw / 100) / entry - 1) * 100 if long else (1 - last * (1 - tp_raw / 100) / entry) * 100
+            rr_raw = tp_from_entry_raw / stop_dist if stop_dist else 0
+
+            # enforce minimum R:R
+            rr_goal = rr_goals[idx_tp] if idx_tp < len(rr_goals) else min_rr
+            rr_used = max(rr_raw, rr_goal, min_rr)
+            tp_from_entry = rr_used * stop_dist
+
+            # map the entry-relative distance back to a last_close-relative %
+            if long:
+                tp_price = entry * (1 + tp_from_entry / 100)
+                tp_pct = (tp_price / last - 1) * 100
+            else:
+                tp_price = entry * (1 - tp_from_entry / 100)
+                tp_pct = (1 - tp_price / last) * 100
+
             targets.append({
-                "pct": tp, "price": price(tp),
-                "rr": tp_from_entry / stop_dist,
+                "pct": tp_pct, "price": tp_price,
+                "rr": rr_used,
                 "gain_margin_pct": lev * tp_from_entry,
             })
 
@@ -861,16 +887,9 @@ def _optimize_trade(sig: dict) -> dict:
                else "Tight, so it cuts losers fast but is easier to whipsaw."),
             f"At {lev:g}× a stop-out costs ≈ {margin_loss:.0f}% of margin; liquidation is ~{liq_dist:.1f}% "
             f"away — the stop sits comfortably inside it.",
-            f"Targets {tps_pct[0]:+.2f}% / {tps_pct[1]:+.2f}% → R:R {targets[0]['rr']:.2f} / {targets[1]['rr']:.2f}; "
-            f"at {lev:g}× that is +{targets[0]['gain_margin_pct']:.0f}% / +{targets[1]['gain_margin_pct']:.0f}% of margin "
-            + ("(base case = model's expected close, stretch = p"
-               + ("90" if long else "10") + " band edge)."
-               if t["name"] != "Aggressive" else "(aiming for the p"
-               + ("90" if long else "10") + " edge and a 1.4× extension)."),
+            f"Targets R:R {targets[0]['rr']:.1f}:1 / {targets[1]['rr']:.1f}:1 (min 2:1 enforced); "
+            f"at {lev:g}× that is +{targets[0]['gain_margin_pct']:.0f}% / +{targets[1]['gain_margin_pct']:.0f}% of margin.",
         ]
-        if targets[0]["rr"] < 1:
-            reasoning.append("⚠ R:R below 1 on the first target — the forecast move is small versus its "
-                             "uncertainty, so this is a thin-edge scalp; leverage is doing the heavy lifting.")
         tiers.append({
             "name": t["name"], "direction": "long" if long else "short", "leverage": lev,
             "entry": entry, "entry_kind": entry_kind,
